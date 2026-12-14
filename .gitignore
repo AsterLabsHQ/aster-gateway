@@ -1,0 +1,12 @@
+.env
+.env.local
+*.log
+*.tmp.*
+# Rendered manifests and local cluster state
+/out/
+/.kube/
+kubeconfig*
+# Secrets never live in this repository
+*.key
+*.pem
+*.p12
