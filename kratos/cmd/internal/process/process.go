@@ -3,15 +3,19 @@ package process
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"os"
-	"time"
+	"os/signal"
+	"syscall"
 
 	"github.com/go-kratos/kratos/v2"
 	"github.com/go-kratos/kratos/v2/log"
 
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/conf"
+	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/lifecycle"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/pkg/telemetry"
 )
 
@@ -62,7 +66,7 @@ func StartTelemetry(processContext context.Context, cfg conf.Config) (*telemetry
 
 func telemetryCleanup(shutdown func(context.Context) error) func() {
 	return func() {
-		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), flushBudget)
 		defer cancelShutdown()
 		if err := shutdown(shutdownCtx); err != nil {
 			attrs := []slog.Attr{slog.String("event", "telemetry.shutdown_failed")}
@@ -78,6 +82,7 @@ type Runtime struct {
 	Config    conf.Config
 	Logger    *slog.Logger
 	Telemetry *telemetry.Provider
+	Lifecycle *lifecycle.State
 }
 
 type AppBuilder func(*Runtime) (*kratos.App, func(), error)
@@ -94,31 +99,66 @@ func RunHTTP(role conf.Role, build AppBuilder) int {
 	logger := NewLogger(os.Stderr)
 	slog.SetDefault(logger)
 	log.SetLogger(frameworkLogger{logger})
-	if len(os.Args) > 2 || len(os.Args) == 2 && os.Args[1] != "serve" {
-		logger.Error("expected no arguments or serve", "role", role)
-		return 1
-	}
-	cfg, err := conf.Load(role, os.Getenv)
-	if err != nil {
-		logger.Error("invalid HTTP configuration", "role", role, "detail", err.Error())
-		return 1
-	}
-	tel, stop, err := StartTelemetry(context.Background(), cfg)
-	if err != nil {
-		logHTTPFailure(logger, role, "telemetry initialization failed", err)
-		return 1
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGQUIT)
 	defer stop()
-	app, cleanup, err := build(&Runtime{Config: cfg, Logger: logger, Telemetry: tel})
-	if err != nil {
-		logHTTPFailure(logger, role, "HTTP service initialization failed", err)
-		return 1
-	}
-	defer cleanup()
-	logger.Info("HTTP service configured", "role", role, "http_addr", cfg.HTTP.Addr, "http_timeout", cfg.HTTP.Timeout)
-	if err := app.Run(); err != nil {
-		logHTTPFailure(logger, role, "HTTP service stopped", err)
+	return httpExitCode(ctx, logger, role, build, os.Args[1:])
+}
+
+func httpExitCode(ctx context.Context, logger *slog.Logger, role conf.Role, build AppBuilder, args []string) int {
+	if err := runHTTP(ctx, logger, role, build, args); err != nil {
+		logHTTPFailure(logger, role, "HTTP command failed", err)
 		return 1
 	}
 	return 0
+}
+
+func runHTTP(ctx context.Context, logger *slog.Logger, role conf.Role, build AppBuilder, args []string) error {
+	address, err := adminAddress()
+	if err != nil {
+		return err
+	}
+	if len(args) != 0 && (len(args) != 1 || args[0] != "serve") {
+		return adminCommand(ctx, address, args)
+	}
+	wait, err := drainWait()
+	if err != nil {
+		return err
+	}
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return err
+	}
+	return serve(ctx, logger, role, build, listener, lifecycle.New(wait))
+}
+
+func serve(ctx context.Context, logger *slog.Logger, role conf.Role, build AppBuilder, listener net.Listener, state *lifecycle.State) (result error) {
+	closeAdmin := startAdmin(listener, state)
+	var cleanup, flush func()
+	var plan shutdownPlan
+	defer func() {
+		if state.DrainFailed() || errors.Is(result, errAppTimeout) {
+			logger.Error("business transport drain failed, skipping Wire cleanup", "role", role)
+			cleanup = nil
+		}
+		result = errors.Join(result, plan.cleanup(closeAdmin, cleanup, flush))
+	}()
+	cfg, err := conf.Load(role, os.Getenv)
+	if err != nil {
+		logger.Error("invalid HTTP configuration", "role", role, "detail", err.Error())
+		return err
+	}
+	tel, stop, err := StartTelemetry(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	flush = stop
+	app, release, err := buildApp(ctx, build, &Runtime{Config: cfg, Logger: logger, Telemetry: tel, Lifecycle: state})
+	cleanup = release
+	if err != nil {
+		return err
+	}
+	logger.Info("HTTP service configured", "role", role, "http_addr", cfg.HTTP.Addr,
+		"http_timeout", cfg.HTTP.Timeout, "admin_addr", listener.Addr().String())
+	plan, err = runApp(ctx, app, state)
+	return err
 }

@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,6 +25,7 @@ import (
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/conf"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/gateway"
+	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/internal/testcert"
 )
 
 var backendRoles = []conf.Role{conf.RoleIdentity, conf.RoleProject, conf.RoleWorkItem, conf.RolePlanning, conf.RoleInsights}
@@ -52,7 +55,7 @@ func gatewayFixture(t *testing.T, cfg conf.Config, upstream string) http.Handler
 	if cfg.Role == conf.RoleOpenAPIGateway {
 		routes = gateway.OpenAPIRoutes()
 	}
-	srv, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), routes, discovery.Discovery{})
+	srv, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), routes, discovery.Discovery{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +213,7 @@ func TestGatewayLogsUpstreamFailure(t *testing.T) {
 	cfg.Upstreams[conf.RoleIdentity] = &url.URL{Scheme: "hidden-scheme", Host: "hidden-host"}
 	var output bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&output, nil))
-	srv, cleanup, err := gateway.NewHTTPServer(cfg, logger, gateway.OpenAPIRoutes(), discovery.Discovery{})
+	srv, cleanup, err := gateway.NewHTTPServer(cfg, logger, gateway.OpenAPIRoutes(), discovery.Discovery{}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +290,7 @@ func TestGatewayTrustedEdge(t *testing.T) {
 
 func TestGatewayRejectsOppositeCatalog(t *testing.T) {
 	cfg := httpRoleConfig(t, conf.RoleBusinessGateway)
-	if _, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), gateway.OpenAPIRoutes(), discovery.Discovery{}); err == nil {
+	if _, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), gateway.OpenAPIRoutes(), discovery.Discovery{}, nil); err == nil {
 		cleanup()
 		t.Fatal("business gateway accepted the installation catalog")
 	}
@@ -351,56 +354,87 @@ func (d refusingDiscovery) Watch(context.Context, string) (registry.Watcher, err
 	return nil, errors.New("unexpected registry watch")
 }
 
-// k8s mode forwards over HTTPS to fixed Service URLs without any registry.
-// The test CA stands in for the private roots that arrive with B3-3b.
+func k8sUpstream(t *testing.T, ca *testcert.CA, pair tls.Certificate, maxVersion uint16, handler http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(ca.PEM) {
+		t.Fatal("invalid client CA")
+	}
+	upstream := httptest.NewUnstartedServer(handler)
+	upstream.EnableHTTP2 = true
+	upstream.TLS = &tls.Config{
+		Certificates: []tls.Certificate{pair}, MaxVersion: maxVersion,
+		ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool,
+		NextProtos: []string{"h2", "http/1.1"},
+	}
+	upstream.StartTLS()
+	t.Cleanup(upstream.Close)
+	return upstream
+}
+
+func localhostURL(upstream *httptest.Server) string {
+	return strings.NewReplacer("127.0.0.1", "localhost", "[::1]", "localhost").Replace(upstream.URL)
+}
+
+func k8sGateway(t *testing.T, role conf.Role, ca *testcert.CA, origin string) http.Handler {
+	t.Helper()
+	cert, key := ca.Client(t, string(role))
+	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s"}
+	env["ONES_UPSTREAM_CA"], env["ONES_UPSTREAM_CERT"], env["ONES_UPSTREAM_KEY"] = testcert.Write(t, t.TempDir(), ca.PEM, cert, key)
+	for _, backend := range backendRoles {
+		env["ONES_"+strings.ToUpper(string(backend))+"_URL"] = origin
+	}
+	cfg, err := conf.Load(role, func(key string) string { return env[key] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := gateway.BusinessRoutes()
+	if role == conf.RoleOpenAPIGateway {
+		routes = gateway.OpenAPIRoutes()
+	}
+	logger := slog.New(slog.DiscardHandler)
+	transports, stop, err := gateway.NewTransports(cfg, logger, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	srv, cleanup, err := gateway.NewHTTPServer(cfg, logger, routes, discovery.Discovery{HTTP: refusingDiscovery{t}}, transports)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	return srv
+}
+
 func TestGatewayK8sForwardsOverHTTPS(t *testing.T) {
 	var reads, writes atomic.Int32
-	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ca := testcert.NewCA(t)
+	upstream := k8sUpstream(t, ca, ca.Server(t), tls.VersionTLS13, func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.TLS.Version != tls.VersionTLS13 || r.TLS.ServerName != "localhost" ||
+			len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates[0].URIs) != 1 {
+			t.Error("expected mutually authenticated TLS 1.3 with upstream DNS and client URI")
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
 		switch {
-		case r.TLS == nil:
-			t.Error("upstream request without TLS")
 		case r.Method == http.MethodGet && r.URL.Path == "/healthz":
+			if r.ProtoMajor != 2 || r.TLS.NegotiatedProtocol != "h2" {
+				t.Errorf("read used %s with ALPN %q", r.Proto, r.TLS.NegotiatedProtocol)
+			}
 			reads.Add(1)
 		case r.Method == http.MethodPost && r.URL.Path == "/open/v1/search":
-			// Writes stay on HTTP/1.1 even when the upstream offers h2.
-			if r.ProtoMajor != 1 {
-				t.Errorf("write used %s", r.Proto)
+			if r.Proto != "HTTP/1.1" || r.TLS.NegotiatedProtocol != "http/1.1" || !r.Close {
+				t.Errorf("write used %s with ALPN %q, close=%t", r.Proto, r.TLS.NegotiatedProtocol, r.Close)
 			}
 			writes.Add(1)
 		default:
 			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
 		}
+		w.Header().Set("X-Test-Client", r.TLS.PeerCertificates[0].URIs[0].String())
 		w.WriteHeader(http.StatusNoContent)
-	}))
-	upstream.EnableHTTP2 = true
-	upstream.StartTLS()
-	defer upstream.Close()
-	// NewUpstreamTransport clones the default transport. Swap in a clone that
-	// trusts the test CA and, like a default transport that has already been
-	// used, offers h2 over ALPN.
-	original := http.DefaultTransport
-	trusted := original.(*http.Transport).Clone()
-	trusted.TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
-	trusted.TLSClientConfig.NextProtos = []string{"h2", "http/1.1"}
-	http.DefaultTransport = trusted
-	t.Cleanup(func() { http.DefaultTransport = original })
-	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s", "ONES_DATABASE_URL": "postgres://localhost/unused"}
-	for _, role := range backendRoles {
-		env["ONES_"+strings.ToUpper(string(role))+"_URL"] = upstream.URL
-	}
+	})
 	for _, role := range []conf.Role{conf.RoleBusinessGateway, conf.RoleOpenAPIGateway} {
-		cfg, err := conf.Load(role, func(key string) string { return env[key] })
-		if err != nil {
-			t.Fatal(err)
-		}
-		routes := gateway.BusinessRoutes()
-		if role == conf.RoleOpenAPIGateway {
-			routes = gateway.OpenAPIRoutes()
-		}
-		srv, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), routes, discovery.Discovery{HTTP: refusingDiscovery{t}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		srv := k8sGateway(t, role, ca, localhostURL(upstream))
 		read := httptest.NewRecorder()
 		srv.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 		req := httptest.NewRequest(http.MethodPost, "/open/v1/search", strings.NewReader("body"))
@@ -415,12 +449,43 @@ func TestGatewayK8sForwardsOverHTTPS(t *testing.T) {
 		}
 		write := httptest.NewRecorder()
 		srv.ServeHTTP(write, req)
-		cleanup()
-		if read.Code != http.StatusNoContent || write.Code != http.StatusNoContent {
-			t.Fatalf("%s: read %d, write %d %s", role, read.Code, write.Code, write.Body)
+		for _, rec := range []*httptest.ResponseRecorder{read, write} {
+			if rec.Code != http.StatusNoContent || rec.Header().Get("X-Test-Client") != "spiffe://aster.test/ns/aster/sa/"+string(role) {
+				t.Fatalf("%s: status %d, client %q, body %s", role, rec.Code, rec.Header().Get("X-Test-Client"), rec.Body)
+			}
 		}
 	}
 	if reads.Load() != 2 || writes.Load() != 2 {
 		t.Fatalf("upstream served %d reads and %d writes over HTTPS", reads.Load(), writes.Load())
+	}
+}
+
+func TestGatewayK8sRejectsInvalidUpstreamTLS(t *testing.T) {
+	ca := testcert.NewCA(t)
+	for _, tc := range []struct {
+		name       string
+		pair       tls.Certificate
+		maxVersion uint16
+		useIP      bool
+	}{
+		{"wrong host", ca.Server(t), tls.VersionTLS13, true},
+		{"unknown CA", testcert.NewCA(t).Server(t), tls.VersionTLS13, false},
+		{"TLS 1.2 only", ca.Server(t), tls.VersionTLS12, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := k8sUpstream(t, ca, tc.pair, tc.maxVersion, func(http.ResponseWriter, *http.Request) {
+				t.Error("invalid TLS connection reached upstream handler")
+			})
+			origin := localhostURL(upstream)
+			if tc.useIP {
+				origin = upstream.URL
+			}
+			gw := k8sGateway(t, conf.RoleBusinessGateway, ca, origin)
+			rec := httptest.NewRecorder()
+			gw.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+			if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "upstream_unavailable") {
+				t.Fatalf("unexpected upstream failure: %d %s", rec.Code, rec.Body)
+			}
+		})
 	}
 }

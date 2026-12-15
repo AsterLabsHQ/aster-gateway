@@ -55,7 +55,8 @@ func TestDiscoveryConfigIsolation(t *testing.T) {
 }
 
 func TestK8sModeRequiresHTTPSServiceURLs(t *testing.T) {
-	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s"}
+	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s",
+		"ONES_UPSTREAM_CA": "ca.crt", "ONES_UPSTREAM_CERT": "tls.crt", "ONES_UPSTREAM_KEY": "tls.key"}
 	for _, role := range backends {
 		env[role.envPrefix()+"_URL"] = "https://" + string(role) + ".aster.svc.cluster.local:8443"
 	}
@@ -64,9 +65,17 @@ func TestK8sModeRequiresHTTPSServiceURLs(t *testing.T) {
 	for _, role := range []Role{RoleBusinessGateway, RoleOpenAPIGateway} {
 		cfg, err := Load(role, envFromMap(env))
 		if err != nil || cfg.Discovery.Mode != DiscoveryK8s || len(cfg.Upstreams) != len(backends) ||
+			cfg.Discovery.CA != "ca.crt" || cfg.Discovery.Cert != "tls.crt" || cfg.Discovery.Key != "tls.key" ||
 			cfg.Upstreams[RoleIdentity].String() != "https://identity.aster.svc.cluster.local:8443" ||
 			cfg.Upstreams[RoleProject].String() != "https://project.aster.svc.cluster.local" {
 			t.Fatalf("%s: k8s configuration rejected: %v", role, err)
+		}
+		for _, name := range []string{"ONES_UPSTREAM_CA", "ONES_UPSTREAM_CERT", "ONES_UPSTREAM_KEY"} {
+			bad := maps.Clone(env)
+			bad[name] = " "
+			if _, err := Load(role, envFromMap(bad)); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s: missing %s: %v", role, name, err)
+			}
 		}
 		for _, backend := range backends {
 			key := backend.envPrefix() + "_URL"
@@ -96,6 +105,18 @@ func TestDiscoveryModeDefaults(t *testing.T) {
 		cfg, err := Load(RoleBusinessGateway, envFromMap(map[string]string{"ONES_DISCOVERY_MODE": mode}))
 		if err != nil || cfg.Discovery.Mode != DiscoveryStatic || cfg.Upstreams[RoleIdentity].String() != "http://127.0.0.1:8101" {
 			t.Fatalf("mode %q: %v", mode, err)
+		}
+	}
+}
+
+func TestUpstreamIdentityIgnoredOutsideK8s(t *testing.T) {
+	for _, mode := range []string{"static", "dynamic"} {
+		cfg, err := Load(RoleBusinessGateway, envFromMap(map[string]string{
+			"ONES_DISCOVERY_MODE": mode, "ONES_UPSTREAM_CA": "unused",
+			"ONES_UPSTREAM_CERT": "unused", "ONES_UPSTREAM_KEY": "unused",
+		}))
+		if err != nil || cfg.Discovery.CA != "" || cfg.Discovery.Cert != "" || cfg.Discovery.Key != "" {
+			t.Fatalf("mode %s loaded upstream TLS settings: %v", mode, err)
 		}
 	}
 }
