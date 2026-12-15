@@ -352,22 +352,38 @@ func (d refusingDiscovery) Watch(context.Context, string) (registry.Watcher, err
 }
 
 // k8s mode forwards over HTTPS to fixed Service URLs without any registry.
-// The system roots stand in for the private roots that arrive with B3-3b.
+// The test CA stands in for the private roots that arrive with B3-3b.
 func TestGatewayK8sForwardsOverHTTPS(t *testing.T) {
-	var served atomic.Int32
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS == nil || r.URL.Path != "/healthz" {
-			t.Errorf("unexpected upstream request: tls=%t path=%s", r.TLS != nil, r.URL.Path)
+	var reads, writes atomic.Int32
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.TLS == nil:
+			t.Error("upstream request without TLS")
+		case r.Method == http.MethodGet && r.URL.Path == "/healthz":
+			reads.Add(1)
+		case r.Method == http.MethodPost && r.URL.Path == "/open/v1/search":
+			// Writes stay on HTTP/1.1 even when the upstream offers h2.
+			if r.ProtoMajor != 1 {
+				t.Errorf("write used %s", r.Proto)
+			}
+			writes.Add(1)
+		default:
+			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
 		}
-		served.Add(1)
 		w.WriteHeader(http.StatusNoContent)
 	}))
+	upstream.EnableHTTP2 = true
+	upstream.StartTLS()
 	defer upstream.Close()
-	// NewUpstreamTransport clones the default transport, so trust the test CA there.
-	base := http.DefaultTransport.(*http.Transport)
-	saved := base.TLSClientConfig
-	base.TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
-	t.Cleanup(func() { base.TLSClientConfig = saved })
+	// NewUpstreamTransport clones the default transport. Swap in a clone that
+	// trusts the test CA and, like a default transport that has already been
+	// used, offers h2 over ALPN.
+	original := http.DefaultTransport
+	trusted := original.(*http.Transport).Clone()
+	trusted.TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	trusted.TLSClientConfig.NextProtos = []string{"h2", "http/1.1"}
+	http.DefaultTransport = trusted
+	t.Cleanup(func() { http.DefaultTransport = original })
 	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s", "ONES_DATABASE_URL": "postgres://localhost/unused"}
 	for _, role := range backendRoles {
 		env["ONES_"+strings.ToUpper(string(role))+"_URL"] = upstream.URL
@@ -385,14 +401,26 @@ func TestGatewayK8sForwardsOverHTTPS(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+		read := httptest.NewRecorder()
+		srv.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		req := httptest.NewRequest(http.MethodPost, "/open/v1/search", strings.NewReader("body"))
+		req.Host = "studio.example.test"
+		req.Header.Set("Origin", "https://studio.example.test")
+		req.Header.Set("Idempotency-Key", "operation")
+		if role == conf.RoleOpenAPIGateway {
+			req.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+		} else {
+			req.Header.Set("Cookie", "ones_session=fixture")
+			req.Header.Set("X-CSRF-Token", "csrf")
+		}
+		write := httptest.NewRecorder()
+		srv.ServeHTTP(write, req)
 		cleanup()
-		if rec.Code != http.StatusNoContent {
-			t.Fatalf("%s: %d %s", role, rec.Code, rec.Body)
+		if read.Code != http.StatusNoContent || write.Code != http.StatusNoContent {
+			t.Fatalf("%s: read %d, write %d %s", role, read.Code, write.Code, write.Body)
 		}
 	}
-	if served.Load() != 2 {
-		t.Fatalf("upstream served %d requests over HTTPS", served.Load())
+	if reads.Load() != 2 || writes.Load() != 2 {
+		t.Fatalf("upstream served %d reads and %d writes over HTTPS", reads.Load(), writes.Load())
 	}
 }

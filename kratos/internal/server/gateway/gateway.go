@@ -4,6 +4,7 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"io"
@@ -146,6 +147,12 @@ func newBackend(origin *url.URL) (*backend, func(), error) {
 	t.writes.DisableKeepAlives = true
 	t.writes.Protocols = new(http.Protocols)
 	t.writes.Protocols.SetHTTP1(true)
+	// A clone of a used default transport may already offer h2 over ALPN, and
+	// an HTTP/1-only transport would then speak HTTP/1 on an h2 connection.
+	if t.writes.TLSClientConfig == nil {
+		t.writes.TLSClientConfig = &tls.Config{}
+	}
+	t.writes.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	return t, func() { t.reads.CloseIdleConnections(); t.writes.CloseIdleConnections() }, nil
 }
 

@@ -75,13 +75,16 @@ func TestK8sModeRequiresHTTPSServiceURLs(t *testing.T) {
 				"uppercase plaintext": "HTTP://secret-host.aster.svc.cluster.local", "loopback": "http://127.0.0.1:8102",
 				"path": "https://secret-host.aster.svc.cluster.local/base",
 			} {
-				bad := maps.Clone(env)
-				bad[key] = raw
 				// The loopback-only plaintext listener switch never relaxes upstream TLS.
-				bad["ONES_PLAIN_HTTP"] = "1"
-				_, err := Load(role, envFromMap(bad))
-				if err == nil || !strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "secret-host") {
-					t.Errorf("%s %s: %s origin accepted or not redacted: %v", role, key, name, err)
+				for _, plain := range []string{"", "1"} {
+					bad := maps.Clone(env)
+					bad[key] = raw
+					bad["ONES_PLAIN_HTTP"] = plain
+					_, err := Load(role, envFromMap(bad))
+					if err == nil || !strings.Contains(err.Error(), key) || raw != "" && strings.Contains(err.Error(), raw) ||
+						strings.Contains(err.Error(), "secret-host") || strings.Contains(err.Error(), "127.0.0.1") {
+						t.Errorf("%s %s: %s origin (plain=%q) accepted or not redacted: %v", role, key, name, plain, err)
+					}
 				}
 			}
 		}
