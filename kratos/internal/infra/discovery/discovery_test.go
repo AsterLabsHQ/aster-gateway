@@ -153,3 +153,16 @@ func TestDiscoveryScopeRequired(t *testing.T) {
 		}
 	}
 }
+
+func TestK8sModeSkipsNacos(t *testing.T) {
+	// A complete, valid Nacos configuration must still be ignored.
+	t.Setenv("ONES_DISCOVERY_ADDR", "localhost:8848")
+	t.Setenv("ONES_DISCOVERY_NAMESPACE", "aster")
+	t.Setenv("ONES_DISCOVERY_USERNAME", "user")
+	t.Setenv("ONES_DISCOVERY_PASSWORD", "not-logged")
+	d, stop, err := New(conf.Config{Discovery: conf.DiscoveryConfig{Mode: conf.DiscoveryK8s}})
+	if err != nil || d.HTTP != nil {
+		t.Fatalf("k8s mode started a registry: %v", err)
+	}
+	stop()
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/go-kratos/kratos/v2/registry"
 
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/conf"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/infra/discovery"
@@ -332,5 +335,64 @@ func TestNoImplicitProxyRoutesOrMutationRetries(t *testing.T) {
 	gw.ServeHTTP(rec, req)
 	if rec.Code != 502 || sent.Load() != 1 {
 		t.Fatalf("upstream calls %d status %d", sent.Load(), rec.Code)
+	}
+}
+
+// refusingDiscovery fails the test if a k8s-mode gateway consults a registry.
+type refusingDiscovery struct{ t *testing.T }
+
+func (d refusingDiscovery) GetService(context.Context, string) ([]*registry.ServiceInstance, error) {
+	d.t.Error("k8s mode read the registry")
+	return nil, errors.New("unexpected registry read")
+}
+
+func (d refusingDiscovery) Watch(context.Context, string) (registry.Watcher, error) {
+	d.t.Error("k8s mode watched the registry")
+	return nil, errors.New("unexpected registry watch")
+}
+
+// k8s mode forwards over HTTPS to fixed Service URLs without any registry.
+// The system roots stand in for the private roots that arrive with B3-3b.
+func TestGatewayK8sForwardsOverHTTPS(t *testing.T) {
+	var served atomic.Int32
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || r.URL.Path != "/healthz" {
+			t.Errorf("unexpected upstream request: tls=%t path=%s", r.TLS != nil, r.URL.Path)
+		}
+		served.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	// NewUpstreamTransport clones the default transport, so trust the test CA there.
+	base := http.DefaultTransport.(*http.Transport)
+	saved := base.TLSClientConfig
+	base.TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	t.Cleanup(func() { base.TLSClientConfig = saved })
+	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s", "ONES_DATABASE_URL": "postgres://localhost/unused"}
+	for _, role := range backendRoles {
+		env["ONES_"+strings.ToUpper(string(role))+"_URL"] = upstream.URL
+	}
+	for _, role := range []conf.Role{conf.RoleBusinessGateway, conf.RoleOpenAPIGateway} {
+		cfg, err := conf.Load(role, func(key string) string { return env[key] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		routes := gateway.BusinessRoutes()
+		if role == conf.RoleOpenAPIGateway {
+			routes = gateway.OpenAPIRoutes()
+		}
+		srv, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), routes, discovery.Discovery{HTTP: refusingDiscovery{t}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+		cleanup()
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("%s: %d %s", role, rec.Code, rec.Body)
+		}
+	}
+	if served.Load() != 2 {
+		t.Fatalf("upstream served %d requests over HTTPS", served.Load())
 	}
 }

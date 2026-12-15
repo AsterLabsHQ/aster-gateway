@@ -95,7 +95,11 @@ func loadUpstreams(cfg *Config, getenv func(string) string, addIssue func(string
 		if err != nil || (origin.Scheme != "http" && origin.Scheme != "https") ||
 			origin.User != nil || origin.Hostname() == "" || strings.HasSuffix(origin.Host, ":") ||
 			origin.EscapedPath() != "" && origin.EscapedPath() != "/" || strings.ContainsAny(raw, "?#") {
-			addIssue(key, key+" must be an HTTP or HTTPS origin without credentials, path, query or fragment")
+			if k8s {
+				addIssue(key, key+" must be an HTTPS Service URL without credentials, path, query or fragment in k8s mode")
+			} else {
+				addIssue(key, key+" must be an HTTP or HTTPS origin without credentials, path, query or fragment")
+			}
 			continue
 		}
 		if k8s && origin.Scheme != "https" {

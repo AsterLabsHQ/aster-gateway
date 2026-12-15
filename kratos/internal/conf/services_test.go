@@ -59,22 +59,44 @@ func TestK8sModeRequiresHTTPSServiceURLs(t *testing.T) {
 	for _, role := range backends {
 		env[role.envPrefix()+"_URL"] = "https://" + string(role) + ".aster.svc.cluster.local:8443"
 	}
+	// Schemes are case-insensitive and the port may default to 443.
+	env["ONES_PROJECT_URL"] = "HTTPS://project.aster.svc.cluster.local"
 	for _, role := range []Role{RoleBusinessGateway, RoleOpenAPIGateway} {
 		cfg, err := Load(role, envFromMap(env))
 		if err != nil || cfg.Discovery.Mode != DiscoveryK8s || len(cfg.Upstreams) != len(backends) ||
-			cfg.Upstreams[RoleIdentity].String() != "https://identity.aster.svc.cluster.local:8443" {
+			cfg.Upstreams[RoleIdentity].String() != "https://identity.aster.svc.cluster.local:8443" ||
+			cfg.Upstreams[RoleProject].String() != "https://project.aster.svc.cluster.local" {
 			t.Fatalf("%s: k8s configuration rejected: %v", role, err)
 		}
-	}
-	for name, raw := range map[string]string{"missing": "", "plaintext": "http://project.aster.svc.cluster.local:8080", "loopback": "http://127.0.0.1:8102"} {
-		bad := maps.Clone(env)
-		bad["ONES_PROJECT_URL"] = raw
-		_, err := Load(RoleBusinessGateway, envFromMap(bad))
-		if err == nil || !strings.Contains(err.Error(), "ONES_PROJECT_URL") {
-			t.Errorf("%s project origin accepted in k8s mode: %v", name, err)
+		for _, backend := range backends {
+			key := backend.envPrefix() + "_URL"
+			for name, raw := range map[string]string{
+				"missing": "", "plaintext": "http://secret-host.aster.svc.cluster.local:8080",
+				"uppercase plaintext": "HTTP://secret-host.aster.svc.cluster.local", "loopback": "http://127.0.0.1:8102",
+				"path": "https://secret-host.aster.svc.cluster.local/base",
+			} {
+				bad := maps.Clone(env)
+				bad[key] = raw
+				// The loopback-only plaintext listener switch never relaxes upstream TLS.
+				bad["ONES_PLAIN_HTTP"] = "1"
+				_, err := Load(role, envFromMap(bad))
+				if err == nil || !strings.Contains(err.Error(), key) || strings.Contains(err.Error(), "secret-host") {
+					t.Errorf("%s %s: %s origin accepted or not redacted: %v", role, key, name, err)
+				}
+			}
 		}
 	}
 }
+
+func TestDiscoveryModeDefaults(t *testing.T) {
+	for _, mode := range []string{"", "static"} {
+		cfg, err := Load(RoleBusinessGateway, envFromMap(map[string]string{"ONES_DISCOVERY_MODE": mode}))
+		if err != nil || cfg.Discovery.Mode != DiscoveryStatic || cfg.Upstreams[RoleIdentity].String() != "http://127.0.0.1:8101" {
+			t.Fatalf("mode %q: %v", mode, err)
+		}
+	}
+}
+
 func envFromMap(env map[string]string) func(string) string {
 	return func(k string) string { return env[k] }
 }
