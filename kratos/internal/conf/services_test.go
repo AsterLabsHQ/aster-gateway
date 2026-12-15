@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +44,7 @@ func TestDiscoveryConfigIsolation(t *testing.T) {
 	env := map[string]string{"ONES_DISCOVERY_MODE": "dynamic", "ONES_IDENTITY_URL": "invalid", "ONES_DATABASE_URL": "postgres://localhost/test"}
 	for _, role := range []Role{RoleBusinessGateway, RoleOpenAPIGateway} {
 		cfg, err := Load(role, envFromMap(env))
-		if err != nil || !cfg.Discovery.Dynamic || len(cfg.Upstreams) != 0 {
+		if err != nil || cfg.Discovery.Mode != DiscoveryDynamic || len(cfg.Upstreams) != 0 {
 			t.Fatalf("gateway discovery: %v", err)
 		}
 	}
@@ -52,6 +53,53 @@ func TestDiscoveryConfigIsolation(t *testing.T) {
 		t.Fatal("invalid mode accepted")
 	}
 }
+
+func TestK8sModeRequiresHTTPSServiceURLs(t *testing.T) {
+	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s"}
+	for _, role := range backends {
+		env[role.envPrefix()+"_URL"] = "https://" + string(role) + ".aster.svc.cluster.local:8443"
+	}
+	// Schemes are case-insensitive and the port may default to 443.
+	env["ONES_PROJECT_URL"] = "HTTPS://project.aster.svc.cluster.local"
+	for _, role := range []Role{RoleBusinessGateway, RoleOpenAPIGateway} {
+		cfg, err := Load(role, envFromMap(env))
+		if err != nil || cfg.Discovery.Mode != DiscoveryK8s || len(cfg.Upstreams) != len(backends) ||
+			cfg.Upstreams[RoleIdentity].String() != "https://identity.aster.svc.cluster.local:8443" ||
+			cfg.Upstreams[RoleProject].String() != "https://project.aster.svc.cluster.local" {
+			t.Fatalf("%s: k8s configuration rejected: %v", role, err)
+		}
+		for _, backend := range backends {
+			key := backend.envPrefix() + "_URL"
+			for name, raw := range map[string]string{
+				"missing": "", "plaintext": "http://secret-host.aster.svc.cluster.local:8080",
+				"uppercase plaintext": "HTTP://secret-host.aster.svc.cluster.local", "loopback": "http://127.0.0.1:8102",
+				"path": "https://secret-host.aster.svc.cluster.local/base",
+			} {
+				// The loopback-only plaintext listener switch never relaxes upstream TLS.
+				for _, plain := range []string{"", "1"} {
+					bad := maps.Clone(env)
+					bad[key] = raw
+					bad["ONES_PLAIN_HTTP"] = plain
+					_, err := Load(role, envFromMap(bad))
+					if err == nil || !strings.Contains(err.Error(), key) || raw != "" && strings.Contains(err.Error(), raw) ||
+						strings.Contains(err.Error(), "secret-host") || strings.Contains(err.Error(), "127.0.0.1") {
+						t.Errorf("%s %s: %s origin (plain=%q) accepted or not redacted: %v", role, key, name, plain, err)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestDiscoveryModeDefaults(t *testing.T) {
+	for _, mode := range []string{"", "static"} {
+		cfg, err := Load(RoleBusinessGateway, envFromMap(map[string]string{"ONES_DISCOVERY_MODE": mode}))
+		if err != nil || cfg.Discovery.Mode != DiscoveryStatic || cfg.Upstreams[RoleIdentity].String() != "http://127.0.0.1:8101" {
+			t.Fatalf("mode %q: %v", mode, err)
+		}
+	}
+}
+
 func envFromMap(env map[string]string) func(string) string {
 	return func(k string) string { return env[k] }
 }

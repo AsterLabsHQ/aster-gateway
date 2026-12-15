@@ -27,6 +27,8 @@ curl -fsS http://127.0.0.1:8081/healthz
 
 动态模式设置 ONES_DISCOVERY_MODE=dynamic、ONES_DISCOVERY_ADDR（主机和端口）、ONES_DISCOVERY_NAMESPACE（非 public）、ONES_DISCOVERY_USERNAME 和 ONES_DISCOVERY_PASSWORD。通过运行环境注入机密。ONES_DISCOVERY_GROUP 默认 ASTER，ONES_DISCOVERY_CLUSTER 默认 DEFAULT。动态模式完全忽略静态 URL。仅 [infra/discovery](internal/infra/discovery) 访问 Nacos，网关只读 HTTP 订阅，不注册自身。四个资源域按需调用身份 mTLS RPC，网关无需身份 RPC 证书。
 
+k8s 模式设置 ONES_DISCOVERY_MODE=k8s，并为五个后端逐一显式设置 ONES_<角色>_URL，指向固定的 HTTPS Service 地址，例如 https://identity.aster.svc.cluster.local:8443。缺少任一地址或不是 https 时拒绝启动，不回落到回环地址。网关只校验格式和协议，地址指向集群内 Service DNS 由部署配置保证。ONES_PLAIN_HTTP 只放宽回环监听，不影响上游必须使用 https。网关不订阅 EndpointSlice，不需要相关 RBAC，后端实例的选择交给 Service。出站 mTLS 和私有信任根在 B3-3b 交付，在此之前 k8s 模式仅用于验证发现和配置。
+
 - ONES_PRIMARY_DOMAIN 和 ONES_TENANT_ADDRESS_MODE 与后端一致。仅回环明文调试允许 ONES_PLAIN_HTTP=1。生产入口保留原始 Host，ONES_GATEWAY_TRUSTED_PROXY_CIDRS 仅包含确实会覆盖转发头的 TLS 终止节点。后端以 ONES_AUTH_TRUSTED_PROXY_CIDRS 信任实际网关地址。
 - ONES_GATEWAY_TIMEOUT 默认是 ONES_HTTP_TIMEOUT（默认 10s）加 5s。发现为空或上游断连返回 502，超时返回 504。写入仅投递一次。原有 ONES_OTEL_* 配置仍生效。
 - 在本目录执行下列命令构建镜像。通过独立环境文件提供监听地址、可达的上游及发现配置。显式发布需要的监听端口，探针使用同端口的 /healthz。
