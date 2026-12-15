@@ -31,7 +31,7 @@ func (l *Loader) registerMetrics(provider metric.MeterProvider) error {
 	}
 	l.metrics.registration, err = meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		if s := l.current.Load(); s != nil {
-			o.ObserveFloat64(expiry, s.pair.Leaf.NotAfter.Sub(l.cfg.Now()).Seconds())
+			o.ObserveFloat64(expiry, s.notAfter.Sub(l.cfg.Now()).Seconds())
 			for _, fp := range s.fingerprints {
 				o.ObserveInt64(roots, 1, metric.WithAttributes(attribute.String("root_fingerprint", fp)))
 			}

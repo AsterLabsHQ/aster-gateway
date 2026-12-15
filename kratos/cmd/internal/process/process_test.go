@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"reflect"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -15,10 +16,12 @@ import (
 
 	"github.com/go-kratos/kratos/v2"
 	kratoshttp "github.com/go-kratos/kratos/v2/transport/http"
+	"go.opentelemetry.io/otel"
 
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/conf"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/httpbase"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/lifecycle"
+	"github.com/AsterLabsHQ/aster-gateway/kratos/pkg/telemetry"
 )
 
 func TestManagementConfiguration(t *testing.T) {
@@ -85,8 +88,12 @@ func TestHTTPCommandExitCodes(t *testing.T) {
 }
 
 func TestServeAndDrain(t *testing.T) {
+	tracer, meter, prop := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator()
 	t.Run("preStop", func(t *testing.T) { exerciseDrain(t, true) })
 	t.Run("signal", func(t *testing.T) { exerciseDrain(t, false) })
+	if tracer != otel.GetTracerProvider() || meter != otel.GetMeterProvider() || !reflect.DeepEqual(prop, otel.GetTextMapPropagator()) {
+		t.Fatal("serve changed the global telemetry providers or propagator")
+	}
 }
 
 func exerciseDrain(t *testing.T, preStop bool) {
@@ -140,7 +147,9 @@ func exerciseDrain(t *testing.T, preStop bool) {
 		}, nil
 	}
 	done := make(chan error, 1)
-	go func() { done <- serve(ctx, logger, conf.RoleBusinessGateway, build, admin, state) }()
+	go func() {
+		done <- serve(ctx, logger, conf.RoleBusinessGateway, build, admin, state, telemetry.WithSetGlobal(false))
+	}()
 	await := func(event <-chan struct{}) {
 		t.Helper()
 		select {
@@ -203,7 +212,7 @@ func exerciseDrain(t *testing.T, preStop bool) {
 
 func TestCleanupOrder(t *testing.T) {
 	var order string
-	err := (shutdownPlan{}).cleanup(
+	err := (shutdownPlan{}).cleanup(NewLogger(io.Discard),
 		func(context.Context) error { order += "admin"; return nil },
 		func() { order += " wire" }, func() { order += " flush" })
 	if err != nil || order != "admin wire flush" {
@@ -253,7 +262,7 @@ func TestConfiguredLongShutdown(t *testing.T) {
 			return nil
 		}))...)
 		start := time.Now()
-		if _, err := runApp(ctx, app, state); err != nil {
+		if _, err := runApp(ctx, NewLogger(io.Discard), app, state); err != nil {
 			t.Fatal(err)
 		}
 		if elapsed := time.Since(start); elapsed != 35*time.Second {

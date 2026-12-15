@@ -21,6 +21,7 @@ type Snapshot struct {
 	roots        *x509.CertPool
 	fingerprints []string
 	localRoot    string
+	notAfter     time.Time
 	now          func() time.Time
 }
 
@@ -32,14 +33,18 @@ func Fingerprint(cert *x509.Certificate) string {
 func (s *Snapshot) LocalRoot() string { return s.localRoot }
 
 func (s *Snapshot) Check() error {
-	if s == nil {
-		return errExpired
-	}
-	now, leaf := s.now(), s.pair.Leaf
-	if now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) {
+	if s == nil || s.remaining() <= 0 {
 		return errExpired
 	}
 	return nil
+}
+
+func (s *Snapshot) remaining() time.Duration {
+	now := s.now()
+	if now.Before(s.pair.Leaf.NotBefore) {
+		return 0
+	}
+	return s.notAfter.Sub(now)
 }
 
 // ClientConfig leaves ServerName to net/http, which uses the upstream URL.
@@ -123,8 +128,9 @@ func parse(ca, cert, key []byte, now func() time.Time) (*Snapshot, error) {
 	}
 	leaf := chain[0]
 	s.pair.Leaf = leaf
-	if err := s.Check(); err != nil {
-		return nil, err
+	at := now()
+	if at.Before(leaf.NotBefore) || !at.Before(leaf.NotAfter) {
+		return nil, errExpired
 	}
 	if len(leaf.URIs) != 1 || !workloadURI.MatchString(leaf.URIs[0].String()) {
 		return nil, errors.New("san")
@@ -139,13 +145,25 @@ func parse(ca, cert, key []byte, now func() time.Time) (*Snapshot, error) {
 		intermediates.AddCert(intermediate)
 	}
 	chains, err := leaf.Verify(x509.VerifyOptions{
-		Roots: s.roots, Intermediates: intermediates, CurrentTime: now(),
+		Roots: s.roots, Intermediates: intermediates, CurrentTime: at,
 		KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	})
 	if err != nil {
 		return nil, errors.New("chain")
 	}
-	verified := chains[0]
-	s.localRoot = Fingerprint(verified[len(verified)-1])
+	// A chain expires with its first certificate. During rollover, keep
+	// the longest usable chain and report the root of that same chain.
+	for _, verified := range chains {
+		end := leaf.NotAfter
+		for _, c := range verified[1:] {
+			if c.NotAfter.Before(end) {
+				end = c.NotAfter
+			}
+		}
+		if end.After(s.notAfter) {
+			s.notAfter = end
+			s.localRoot = Fingerprint(verified[len(verified)-1])
+		}
+	}
 	return s, nil
 }

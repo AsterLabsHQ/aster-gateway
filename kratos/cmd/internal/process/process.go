@@ -56,8 +56,8 @@ func telemetryConfigFromPlatform(role conf.Role, cfg conf.TelemetryConfig) telem
 	}
 }
 
-func StartTelemetry(processContext context.Context, cfg conf.Config) (*telemetry.Provider, func(), error) {
-	tel, err := telemetry.Init(processContext, telemetryConfigFromPlatform(cfg.Role, cfg.Telemetry))
+func StartTelemetry(processContext context.Context, cfg conf.Config, opts ...telemetry.Option) (*telemetry.Provider, func(), error) {
+	tel, err := telemetry.Init(processContext, telemetryConfigFromPlatform(cfg.Role, cfg.Telemetry), opts...)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -131,7 +131,7 @@ func runHTTP(ctx context.Context, logger *slog.Logger, role conf.Role, build App
 	return serve(ctx, logger, role, build, listener, lifecycle.New(wait))
 }
 
-func serve(ctx context.Context, logger *slog.Logger, role conf.Role, build AppBuilder, listener net.Listener, state *lifecycle.State) (result error) {
+func serve(ctx context.Context, logger *slog.Logger, role conf.Role, build AppBuilder, listener net.Listener, state *lifecycle.State, opts ...telemetry.Option) (result error) {
 	closeAdmin := startAdmin(listener, state)
 	var cleanup, flush func()
 	var plan shutdownPlan
@@ -140,25 +140,32 @@ func serve(ctx context.Context, logger *slog.Logger, role conf.Role, build AppBu
 			logger.Error("business transport drain failed, skipping Wire cleanup", "role", role)
 			cleanup = nil
 		}
-		result = errors.Join(result, plan.cleanup(closeAdmin, cleanup, flush))
+		result = errors.Join(result, plan.cleanup(logger, closeAdmin, cleanup, flush))
 	}()
 	cfg, err := conf.Load(role, os.Getenv)
 	if err != nil {
 		logger.Error("invalid HTTP configuration", "role", role, "detail", err.Error())
 		return err
 	}
-	tel, stop, err := StartTelemetry(ctx, cfg)
+	startup, cancel := context.WithTimeout(ctx, startupBudget)
+	defer cancel()
+	tel, stop, err := StartTelemetry(startup, cfg, opts...)
 	if err != nil {
 		return err
 	}
 	flush = stop
-	app, release, err := buildApp(ctx, build, &Runtime{Config: cfg, Logger: logger, Telemetry: tel, Lifecycle: state})
+	app, release, err := buildApp(startup, build, &Runtime{Config: cfg, Logger: logger, Telemetry: tel, Lifecycle: state})
 	cleanup = release
+	cancel()
+	if ctx.Err() == context.Canceled && (err == nil || err == context.Canceled) {
+		state.Drain()
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	logger.Info("HTTP service configured", "role", role, "http_addr", cfg.HTTP.Addr,
 		"http_timeout", cfg.HTTP.Timeout, "admin_addr", listener.Addr().String())
-	plan, err = runApp(ctx, app, state)
+	plan, err = runApp(ctx, logger, app, state)
 	return err
 }

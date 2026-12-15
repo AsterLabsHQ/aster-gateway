@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -30,6 +31,11 @@ type material struct{ ca, cert, key []byte }
 
 func issue(t *testing.T, change func(*x509.Certificate)) material {
 	t.Helper()
+	return issueWithRoots(t, change, 24*time.Hour)
+}
+
+func issueWithRoots(t *testing.T, change func(*x509.Certificate), lifetimes ...time.Duration) material {
+	t.Helper()
 	gen := func() *ecdsa.PrivateKey {
 		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
@@ -40,8 +46,8 @@ func issue(t *testing.T, change func(*x509.Certificate)) material {
 	caKey, leafKey := gen(), gen()
 	now := time.Now()
 	ca := &x509.Certificate{
-		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test CA"},
-		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
+		Subject:               pkix.Name{CommonName: "test CA"},
+		NotBefore:             now.Add(-time.Hour),
 		BasicConstraintsValid: true, IsCA: true, KeyUsage: x509.KeyUsageCertSign,
 	}
 	leaf := &x509.Certificate{
@@ -63,7 +69,14 @@ func issue(t *testing.T, change func(*x509.Certificate)) material {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return material{sign(ca, caKey), sign(leaf, leafKey), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})}
+	// Renewal with the same CA key and subject yields multiple verified chains.
+	var bundle []byte
+	for i, lifetime := range lifetimes {
+		ca.SerialNumber = big.NewInt(int64(i + 3))
+		ca.NotAfter = now.Add(lifetime)
+		bundle = append(bundle, sign(ca, caKey)...)
+	}
+	return material{bundle, sign(leaf, leafKey), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})}
 }
 
 func testConfig(t *testing.T) Config {
@@ -194,6 +207,104 @@ func TestPollingExpiryAndRecovery(t *testing.T) {
 	})
 }
 
+func TestRootExpiryBoundsIdentity(t *testing.T) {
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		const lifetime = 20 * time.Second
+		issueWithRoots(t, nil, 10*time.Second, lifetime).write(t, cfg)
+		var logs bytes.Buffer
+		changes := make(chan *Snapshot, 8)
+		l, stop, err := New(cfg, slog.New(slog.NewJSONHandler(&logs, nil)), nil, func(s *Snapshot) {
+			changes <- s
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		s := l.current.Load()
+		var entry struct {
+			NotAfter time.Time `json:"not_after"`
+		}
+		if err := json.Unmarshal(logs.Bytes(), &entry); err != nil || !entry.NotAfter.Equal(time.Now().Add(lifetime)) {
+			t.Fatalf("wrong chain expiry in log: %s", logs.String())
+		}
+		if s.LocalRoot() != s.fingerprints[1] {
+			t.Fatal("local root does not match the longest-lived chain")
+		}
+		time.Sleep(lifetime - time.Second)
+		synctest.Wait()
+		if s.Check() != nil || len(changes) != 1 {
+			t.Fatal("first root expired but the second chain is still valid")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if s.Check() != errExpired || len(changes) != 2 || <-changes != s || <-changes != nil {
+			t.Fatal("last root expired before the leaf without revoking the identity")
+		}
+	})
+}
+
+func TestClockRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		lifetime time.Duration
+		rollback time.Duration
+		revoke   bool
+	}{
+		{"timer fires early", 15 * time.Second, 5 * time.Second, false},
+		{"before NotBefore", 2*pollInterval + 5*time.Second, 2 * time.Minute, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testConfig(t)
+			synctest.Test(t, func(t *testing.T) {
+				var offset atomic.Int64
+				cfg.Now = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
+				issueWithRoots(t, nil, tc.lifetime).write(t, cfg)
+				changes := make(chan *Snapshot, 8)
+				_, stop, err := New(cfg, slog.New(slog.DiscardHandler), nil, func(s *Snapshot) {
+					changes <- s
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer stop()
+				synctest.Wait()
+				initial := <-changes
+				offset.Store(-int64(tc.rollback))
+				if tc.revoke {
+					time.Sleep(pollInterval)
+					synctest.Wait()
+					if len(changes) != 1 || <-changes != nil || initial.Check() == nil {
+						t.Fatal("rollback before NotBefore did not revoke identity")
+					}
+					offset.Store(0)
+					time.Sleep(pollInterval)
+					synctest.Wait()
+					if len(changes) != 1 || (<-changes).Check() != nil {
+						t.Fatal("next poll did not republish unchanged material")
+					}
+				} else {
+					time.Sleep(tc.lifetime)
+					synctest.Wait()
+					if len(changes) != 0 || initial.Check() != nil {
+						t.Fatal("early timer revoked a valid identity")
+					}
+				}
+				time.Sleep(5*time.Second - time.Nanosecond)
+				synctest.Wait()
+				if len(changes) != 0 {
+					t.Fatal("identity revoked before the adjusted expiry")
+				}
+				time.Sleep(time.Nanosecond)
+				synctest.Wait()
+				if len(changes) != 1 || <-changes != nil {
+					t.Fatal("no revocation at the adjusted expiry before the next poll")
+				}
+			})
+		})
+	}
+}
+
 func TestIdentityMetrics(t *testing.T) {
 	cfg := testConfig(t)
 	now := time.Now().Truncate(time.Second)
@@ -209,7 +320,7 @@ func TestIdentityMetrics(t *testing.T) {
 	if err := l.Reload(); err == nil {
 		t.Fatal("missing files should fail")
 	}
-	m := issue(t, nil)
+	m := issueWithRoots(t, nil, 10*time.Minute)
 	m.write(t, cfg)
 	if err := l.Reload(); err != nil {
 		t.Fatal(err)
@@ -233,7 +344,11 @@ func TestIdentityMetrics(t *testing.T) {
 		t.Fatalf("root fingerprint = %v, want %s", roots, want)
 	}
 	lifetime := got["ones.tls.certificate.expires_in"].(metricdata.Gauge[float64]).DataPoints
-	if lifetime[0].Value != l.current.Load().pair.Leaf.NotAfter.Sub(now).Seconds() {
+	ca, err := x509.ParseCertificate(root.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lifetime[0].Value != ca.NotAfter.Sub(now).Seconds() {
 		t.Fatalf("unexpected remaining lifetime %v", lifetime)
 	}
 	counts := make(map[string]int64)

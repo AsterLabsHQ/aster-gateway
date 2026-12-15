@@ -94,7 +94,7 @@ func (l *Loader) Reload() error {
 	if s != nil {
 		l.metrics.reload("ok", "")
 		leaf := s.pair.Leaf
-		l.logger.Info("TLS identity loaded", "not_after", leaf.NotAfter,
+		l.logger.Info("TLS identity loaded", "not_after", s.notAfter,
 			"uri_san", leaf.URIs[0].String(), "roots", s.fingerprints)
 	}
 	return nil
@@ -111,7 +111,14 @@ func (l *Loader) load() (*Snapshot, error) {
 		files[i], hashes[i] = data, sha256.Sum256(data)
 	}
 	if hashes == l.hashes {
-		return nil, l.current.Load().Check()
+		// A revoked snapshot is retained for metrics only. Revalidate and
+		// republish even identical files when the wall clock recovers.
+		l.mu.Lock()
+		active := l.expiry != nil
+		l.mu.Unlock()
+		if active {
+			return nil, l.current.Load().Check()
+		}
 	}
 	s, err := parse(files[0], files[1], files[2], l.cfg.Now)
 	if err != nil {
@@ -119,7 +126,7 @@ func (l *Loader) load() (*Snapshot, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	remaining := s.pair.Leaf.NotAfter.Sub(l.cfg.Now())
+	remaining := s.remaining()
 	if remaining <= 0 || l.stopped {
 		return nil, errExpired
 	}
@@ -136,8 +143,13 @@ func (l *Loader) load() (*Snapshot, error) {
 func (l *Loader) expire() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	// A timer for an older generation can race a successful reload.
-	if l.stopped || l.expiry == nil || l.current.Load().Check() == nil {
+	if l.stopped || l.expiry == nil {
+		return
+	}
+	// The wall clock may have moved back or a new snapshot may have
+	// replaced the one that scheduled this callback.
+	if remaining := l.current.Load().remaining(); remaining > 0 {
+		l.expiry.Reset(remaining)
 		return
 	}
 	l.expiry.Stop()

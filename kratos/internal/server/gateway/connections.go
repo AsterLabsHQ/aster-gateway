@@ -16,34 +16,40 @@ import (
 // Keep the raw socket below *tls.Conn so net/http can still negotiate h2,
 // and a deadline can interrupt I/O without waiting for TLS close_notify.
 type connections struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	open   map[*socket]struct{} // nil once revoked
-	active metric.Int64UpDownCounter
+	ctx        context.Context
+	cancel     context.CancelFunc
+	mu         sync.Mutex
+	open       map[*socket]struct{} // nil once revoked
+	active     metric.Int64UpDownCounter
+	handshakes metric.Int64Counter
 }
 
-func newConnections(active metric.Int64UpDownCounter) connections {
+func newConnections(active metric.Int64UpDownCounter, handshakes metric.Int64Counter) connections {
 	ctx, cancel := context.WithCancel(context.Background())
-	return connections{ctx: ctx, cancel: cancel, open: make(map[*socket]struct{}), active: active}
+	return connections{ctx: ctx, cancel: cancel, open: make(map[*socket]struct{}),
+		active: active, handshakes: handshakes}
 }
 
 type socket struct {
 	net.Conn
-	owner  *connections
-	labels metric.MeasurementOption
+	owner     *connections
+	labels    metric.MeasurementOption
+	closeOnce sync.Once
+	closeErr  error
 }
 
 func (s *socket) Close() error {
-	c := s.owner
-	c.mu.Lock()
-	if s.labels != nil {
-		c.active.Add(context.Background(), -1, s.labels)
-		s.labels = nil
-	}
-	delete(c.open, s)
-	c.mu.Unlock()
-	return s.Conn.Close()
+	s.closeOnce.Do(func() {
+		c := s.owner
+		c.mu.Lock()
+		if s.labels != nil {
+			c.active.Add(context.Background(), -1, s.labels)
+		}
+		delete(c.open, s)
+		c.mu.Unlock()
+		s.closeErr = s.Conn.Close()
+	})
+	return s.closeErr
 }
 
 func (c *connections) close() {
@@ -105,6 +111,8 @@ func (g *generation) configure(tr *http.Transport) {
 			attribute.String("direction", "client"), attribute.String("transport", "https"),
 			attribute.String("local_root", g.identity.LocalRoot()),
 			attribute.String("peer_root", tlsidentity.Fingerprint(chain[len(chain)-1])))
+		// The handshake succeeded even if retirement now prevents admission.
+		c.handshakes.Add(context.Background(), 1, labels)
 		c.mu.Lock()
 		if c.open == nil || g.identity.Check() != nil {
 			c.mu.Unlock()

@@ -20,12 +20,13 @@ import (
 // Transports owns one identity and publishes all k8s backend pairs together.
 // A nil receiver denotes a static or discovery-based gateway.
 type Transports struct {
-	origins   map[conf.Role]*url.URL
-	grace     time.Duration
-	interval  func() time.Duration
-	active    metric.Int64UpDownCounter
-	rotations metric.Int64Counter
-	loader    *tlsidentity.Loader
+	origins    map[conf.Role]*url.URL
+	grace      time.Duration
+	interval   func() time.Duration
+	active     metric.Int64UpDownCounter
+	handshakes metric.Int64Counter
+	rotations  metric.Int64Counter
+	loader     *tlsidentity.Loader
 
 	mu      sync.Mutex
 	current *generation
@@ -58,6 +59,11 @@ func newTransports(cfg conf.Config, logger *slog.Logger, p *telemetry.Provider, 
 	meter := p.MeterProvider().Meter("github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/gateway")
 	var err error
 	t.active, err = meter.Int64UpDownCounter("ones.tls.connections.active", metric.WithUnit("{connection}"))
+	if err != nil {
+		return nil, nil, err
+	}
+	// Short-lived writes can open and close between active-count samples.
+	t.handshakes, err = meter.Int64Counter("ones.tls.handshakes", metric.WithUnit("{handshake}"))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -140,7 +146,8 @@ func (t *Transports) rotate(expected *generation, s *tlsidentity.Snapshot) {
 		}
 		return
 	}
-	g := &generation{identity: s, backends: make(map[conf.Role]*backend), connections: newConnections(t.active)}
+	g := &generation{identity: s, backends: make(map[conf.Role]*backend),
+		connections: newConnections(t.active, t.handshakes)}
 	for role, origin := range t.origins {
 		g.backends[role] = transportPair(origin, g)
 	}

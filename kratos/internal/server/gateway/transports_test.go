@@ -13,15 +13,21 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/conf"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/internal/testcert"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/lifecycle"
+	"github.com/AsterLabsHQ/aster-gateway/kratos/pkg/telemetry"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/pkg/tlsidentity"
 )
 
@@ -39,6 +45,18 @@ func rotationConfig(t *testing.T, origin string) conf.Config {
 		}
 	}
 	return cfg
+}
+
+type blockingCloseConn struct {
+	net.Conn
+	calls   atomic.Int32
+	unblock chan struct{}
+}
+
+func (c *blockingCloseConn) Close() error {
+	c.calls.Add(1)
+	<-c.unblock
+	return nil
 }
 
 func TestRotationDeadlines(t *testing.T) {
@@ -63,7 +81,11 @@ func TestRotationDeadlines(t *testing.T) {
 		if !ok {
 			t.Fatal("no identity transport")
 		}
-		defer release()
+		raw := &blockingCloseConn{unblock: make(chan struct{})}
+		unblock := sync.OnceFunc(func() { close(raw.unblock) })
+		defer unblock()
+		s := &socket{Conn: raw, owner: &first.connections}
+		first.open[s] = struct{}{}
 		// A pending dial has no socket for CloseIdleConnections to close.
 		var canceled atomic.Bool
 		b.reads.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -92,15 +114,54 @@ func TestRotationDeadlines(t *testing.T) {
 		}
 		time.Sleep(cfg.HTTP.Timeout + 4*time.Second)
 		synctest.Wait()
-		if canceled.Load() {
+		if canceled.Load() || raw.calls.Load() != 0 {
 			t.Fatal("grace period cut short")
 		}
 		time.Sleep(time.Second)
 		synctest.Wait()
+		// Hold the grace timer inside the raw Close while the last request
+		// releases the generation. TLS cleanup closes the same socket again.
+		if got := raw.calls.Load(); got != 1 {
+			t.Fatalf("raw closes at grace expiry = %d, want 1", got)
+		}
+		release()
+		unblock()
+		_ = s.Close()
+		synctest.Wait()
+		if got := raw.calls.Load(); got != 1 {
+			t.Fatalf("raw closes after cleanup = %d, want 1", got)
+		}
 		if !canceled.Load() || len(tr.retired) != 0 {
 			t.Fatal("pending dial survived grace")
 		}
 	})
+}
+
+func checkRootMetrics(t *testing.T, reader *sdkmetric.ManualReader, root string, handshakes, active int64) {
+	t.Helper()
+	var data metricdata.ResourceMetrics
+	if err := reader.Collect(t.Context(), &data); err != nil {
+		t.Fatal(err)
+	}
+	labels := attribute.NewSet(
+		attribute.String("direction", "client"), attribute.String("transport", "https"),
+		attribute.String("local_root", root), attribute.String("peer_root", root))
+	sums := make(map[string]metricdata.Sum[int64])
+	for _, scope := range data.ScopeMetrics {
+		for _, m := range scope.Metrics {
+			if sum, ok := m.Data.(metricdata.Sum[int64]); ok {
+				sums[m.Name] = sum
+			}
+		}
+	}
+	for name, want := range map[string]int64{"ones.tls.handshakes": handshakes, "ones.tls.connections.active": active} {
+		sum := sums[name]
+		points := sum.DataPoints
+		if sum.IsMonotonic != (name == "ones.tls.handshakes") || len(points) != 1 ||
+			!points[0].Attributes.Equals(&labels) || points[0].Value != want {
+			t.Errorf("%s = %v, want %d for root %s", name, sum, want, root)
+		}
+	}
 }
 
 func TestGatewayIdentityRotation(t *testing.T) {
@@ -115,15 +176,23 @@ func TestGatewayIdentityRotation(t *testing.T) {
 	serverCert.Store(&oldServer)
 	started, finish := make(chan struct{}), make(chan struct{})
 	var writes atomic.Int32
+	var keyedSocket atomic.Value
 	up := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer := r.TLS.PeerCertificates[0]
 		w.Header().Set("X-Leaf", tlsidentity.Fingerprint(peer))
 		w.Header().Set("X-Socket", r.RemoteAddr)
 		if r.Method == http.MethodPost {
-			writes.Add(1)
 			if r.Proto != "HTTP/1.1" || !r.Close || r.TLS.NegotiatedProtocol != "http/1.1" {
 				t.Error("write protection lost")
 			}
+			if r.Header.Get("Idempotency-Key") == "" {
+				return
+			}
+			if r.ContentLength != 0 || r.Header.Get("Idempotency-Key") != "one" {
+				t.Error("expected empty keyed write")
+			}
+			keyedSocket.Store(r.RemoteAddr)
+			writes.Add(1)
 			// Simulate a disconnect after accepting a keyed mutation.
 			panic(http.ErrAbortHandler)
 		}
@@ -163,7 +232,14 @@ func TestGatewayIdentityRotation(t *testing.T) {
 	var offset atomic.Int64
 	files.Now = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
 	logger := slog.New(slog.DiscardHandler)
-	tr, stop, err := newTransports(cfg, logger, nil, files, connectionAge)
+	reader := sdkmetric.NewManualReader()
+	provider, err := telemetry.Init(t.Context(), telemetry.Config{Enabled: true},
+		telemetry.WithMetricReader(reader), telemetry.WithSetGlobal(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer provider.Shutdown(t.Context())
+	tr, stop, err := newTransports(cfg, logger, provider, files, connectionAge)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,10 +311,14 @@ func TestGatewayIdentityRotation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	oldRoot := tr.current.identity.LocalRoot()
 	idle := checkLeaf(read("/healthz"), leaf, key)
 	reload(both, leaf, key)
 	waitClosed(idle)
+	// The connection closed between collections, but its handshake remains visible.
+	checkRootMetrics(t, reader, oldRoot, 1, 0)
 	checkLeaf(read("/healthz"), leaf, key)
+	checkRootMetrics(t, reader, oldRoot, 2, 1)
 
 	stream := make(chan *httptest.ResponseRecorder, 1)
 	go func() { stream <- read("/healthz?stream") }()
@@ -260,13 +340,21 @@ func TestGatewayIdentityRotation(t *testing.T) {
 	}
 	reload(newCA.PEM, fresh, freshKey)
 	checkLeaf(read("/healthz"), fresh, freshKey)
-	req := httptest.NewRequest(http.MethodPost, "/open/v1/search", strings.NewReader("payload"))
+	// Prime the write transport. On a reused connection net/http could
+	// replay the next empty POST because it carries an idempotency key.
+	prime := httptest.NewRecorder()
+	srv.ServeHTTP(prime, httptest.NewRequest(http.MethodPost, "/open/v1/search", nil))
+	primeSocket := checkLeaf(prime, fresh, freshKey)
+	req := httptest.NewRequest(http.MethodPost, "/open/v1/search", nil)
 	req.Header.Set("Idempotency-Key", "one")
 	write := httptest.NewRecorder()
 	srv.ServeHTTP(write, req)
 	unavailable(write)
 	if writes.Load() != 1 {
 		t.Fatalf("mutation delivered %d times", writes.Load())
+	}
+	if keyedSocket.Load() == primeSocket {
+		t.Fatal("keyed mutation reused the previous write connection")
 	}
 	// A fresh handshake cannot trust the retired root.
 	serverCert.Store(&oldServer)
@@ -283,4 +371,9 @@ func TestGatewayIdentityRotation(t *testing.T) {
 		t.Fatal("expired reload succeeded")
 	}
 	waitClosed(live)
+	offset.Store(0)
+	if err := tr.loader.Reload(); err != nil || !state.Ready() {
+		t.Fatalf("unchanged identity did not recover after clock correction: %v", err)
+	}
+	checkLeaf(read("/healthz"), fresh, freshKey)
 }
