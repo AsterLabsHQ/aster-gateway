@@ -38,7 +38,7 @@ var label = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 // New owns one naming client per process. Nothing (including disk snapshots)
 // is shared between environments. Never return raw SDK errors containing credentials.
 func New(cfg conf.Config) (Discovery, func(), error) {
-	if !cfg.Discovery.Dynamic {
+	if cfg.Discovery.Mode != conf.DiscoveryDynamic {
 		return Discovery{}, func() {}, nil
 	}
 	host, rawPort, err := net.SplitHostPort(os.Getenv("ONES_DISCOVERY_ADDR"))

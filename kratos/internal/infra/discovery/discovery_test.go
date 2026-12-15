@@ -140,13 +140,16 @@ func TestDiscoveryScopeRequired(t *testing.T) {
 	t.Setenv("ONES_DISCOVERY_PASSWORD", "not-logged")
 	for _, ns := range []string{"", "public", "bad/namespace"} {
 		t.Setenv("ONES_DISCOVERY_NAMESPACE", ns)
-		if _, _, err := New(conf.Config{Discovery: conf.DiscoveryConfig{Dynamic: true}}); err == nil {
+		if _, _, err := New(conf.Config{Discovery: conf.DiscoveryConfig{Mode: conf.DiscoveryDynamic}}); err == nil {
 			t.Fatal("unsafe scope accepted")
 		}
 	}
-	if d, stop, err := New(conf.Config{}); err != nil || d.HTTP != nil {
-		t.Fatal("static mode started a registry")
-	} else {
-		stop()
+	for _, mode := range []conf.DiscoveryMode{"", conf.DiscoveryStatic, conf.DiscoveryK8s} {
+		// Gateways use fixed Service URLs in k8s mode and never read EndpointSlices.
+		if d, stop, err := New(conf.Config{Discovery: conf.DiscoveryConfig{Mode: mode}}); err != nil || d.HTTP != nil {
+			t.Fatalf("%q mode started a registry", mode)
+		} else {
+			stop()
+		}
 	}
 }

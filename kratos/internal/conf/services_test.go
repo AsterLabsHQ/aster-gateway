@@ -1,6 +1,7 @@
 package conf
 
 import (
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -43,13 +44,35 @@ func TestDiscoveryConfigIsolation(t *testing.T) {
 	env := map[string]string{"ONES_DISCOVERY_MODE": "dynamic", "ONES_IDENTITY_URL": "invalid", "ONES_DATABASE_URL": "postgres://localhost/test"}
 	for _, role := range []Role{RoleBusinessGateway, RoleOpenAPIGateway} {
 		cfg, err := Load(role, envFromMap(env))
-		if err != nil || !cfg.Discovery.Dynamic || len(cfg.Upstreams) != 0 {
+		if err != nil || cfg.Discovery.Mode != DiscoveryDynamic || len(cfg.Upstreams) != 0 {
 			t.Fatalf("gateway discovery: %v", err)
 		}
 	}
 	env["ONES_DISCOVERY_MODE"] = "typo"
 	if _, err := Load(RoleBusinessGateway, envFromMap(env)); err == nil {
 		t.Fatal("invalid mode accepted")
+	}
+}
+
+func TestK8sModeRequiresHTTPSServiceURLs(t *testing.T) {
+	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s"}
+	for _, role := range backends {
+		env[role.envPrefix()+"_URL"] = "https://" + string(role) + ".aster.svc.cluster.local:8443"
+	}
+	for _, role := range []Role{RoleBusinessGateway, RoleOpenAPIGateway} {
+		cfg, err := Load(role, envFromMap(env))
+		if err != nil || cfg.Discovery.Mode != DiscoveryK8s || len(cfg.Upstreams) != len(backends) ||
+			cfg.Upstreams[RoleIdentity].String() != "https://identity.aster.svc.cluster.local:8443" {
+			t.Fatalf("%s: k8s configuration rejected: %v", role, err)
+		}
+	}
+	for name, raw := range map[string]string{"missing": "", "plaintext": "http://project.aster.svc.cluster.local:8080", "loopback": "http://127.0.0.1:8102"} {
+		bad := maps.Clone(env)
+		bad["ONES_PROJECT_URL"] = raw
+		_, err := Load(RoleBusinessGateway, envFromMap(bad))
+		if err == nil || !strings.Contains(err.Error(), "ONES_PROJECT_URL") {
+			t.Errorf("%s project origin accepted in k8s mode: %v", name, err)
+		}
 	}
 }
 func envFromMap(env map[string]string) func(string) string {

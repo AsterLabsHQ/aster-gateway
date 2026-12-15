@@ -45,36 +45,49 @@ func (r Role) listener(getenv func(string) string) (string, string) {
 	return key, "127.0.0.1:" + loopbackPorts[r]
 }
 
+type DiscoveryMode string
+
+const (
+	DiscoveryStatic  DiscoveryMode = "static"
+	DiscoveryDynamic DiscoveryMode = "dynamic"
+	DiscoveryK8s     DiscoveryMode = "k8s"
+)
+
 // DiscoveryConfig is limited to process and transport settings. The registry
 // adapter owns its provider configuration and credentials.
 type DiscoveryConfig struct {
-	Dynamic bool
+	Mode DiscoveryMode
 }
 
 func (r Role) ServiceName() string { return "aster." + string(r) }
 
 func loadDiscovery(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
-	switch getenv("ONES_DISCOVERY_MODE") {
-	case "", "static":
-		return
-	case "dynamic":
-		cfg.Discovery.Dynamic = true
+	switch mode := DiscoveryMode(getenv("ONES_DISCOVERY_MODE")); mode {
+	case "", DiscoveryStatic:
+		cfg.Discovery.Mode = DiscoveryStatic
+	case DiscoveryDynamic, DiscoveryK8s:
+		cfg.Discovery.Mode = mode
 	default:
-		addIssue("ONES_DISCOVERY_MODE", "ONES_DISCOVERY_MODE must be static or dynamic")
-		return
+		addIssue("ONES_DISCOVERY_MODE", "ONES_DISCOVERY_MODE must be static, dynamic or k8s")
 	}
 }
 
-// Static origins are never consulted in dynamic mode.
+// Static origins are never consulted in dynamic mode. In k8s mode every
+// origin is a fixed HTTPS Service URL and never falls back to loopback.
 func loadUpstreams(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
 	loadDiscovery(cfg, getenv, addIssue)
 	cfg.Upstreams = make(map[Role]*url.URL)
 	for _, role := range backends {
-		if cfg.Discovery.Dynamic {
+		if cfg.Discovery.Mode == DiscoveryDynamic {
 			continue
 		}
 		key := role.envPrefix() + "_URL"
 		raw := getenv(key)
+		k8s := cfg.Discovery.Mode == DiscoveryK8s
+		if k8s && raw == "" {
+			addIssue(key, key+" must be set to an HTTPS Service URL in k8s mode")
+			continue
+		}
 		if raw == "" {
 			raw = "http://127.0.0.1:" + loopbackPorts[role]
 		}
@@ -83,6 +96,10 @@ func loadUpstreams(cfg *Config, getenv func(string) string, addIssue func(string
 			origin.User != nil || origin.Hostname() == "" || strings.HasSuffix(origin.Host, ":") ||
 			origin.EscapedPath() != "" && origin.EscapedPath() != "/" || strings.ContainsAny(raw, "?#") {
 			addIssue(key, key+" must be an HTTP or HTTPS origin without credentials, path, query or fragment")
+			continue
+		}
+		if k8s && origin.Scheme != "https" {
+			addIssue(key, key+" must be an HTTPS Service URL in k8s mode")
 			continue
 		}
 		if port := origin.Port(); port != "" {

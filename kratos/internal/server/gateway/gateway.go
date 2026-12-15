@@ -150,7 +150,7 @@ func newBackend(origin *url.URL) (*backend, func(), error) {
 }
 
 func upstream(cfg conf.Config, d discovery.Discovery, role conf.Role) (acquire, func(), error) {
-	if cfg.Discovery.Dynamic {
+	if cfg.Discovery.Mode == conf.DiscoveryDynamic {
 		pool, stop, err := discovery.Watch(d.HTTP, role.ServiceName(), "http", newBackend)
 		if err != nil {
 			return nil, nil, err
