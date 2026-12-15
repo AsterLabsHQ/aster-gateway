@@ -1,0 +1,10 @@
+**
+!go.mod
+!go.sum
+!cmd/**/*.go
+!internal/**/*.go
+!internal/server/testdata/authorization.tsv
+!contracts.sha256
+!pkg/**/*.go
+**/*_test.go
+!contracts.version

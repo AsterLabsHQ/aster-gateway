@@ -1,0 +1,19 @@
+export GOWORK := off
+export GOTOOLCHAIN := go1.26.12
+.PHONY: all build check wire check-wire test race
+all: check build
+build:
+	go build -mod=readonly -trimpath -o bin/ ./cmd/business-gateway ./cmd/openapi-gateway
+wire:
+	go tool wire gen ./cmd/...
+check-wire:
+	go tool wire diff ./cmd/...
+check: check-wire
+	sha256sum -c contracts.sha256
+	go mod verify
+	go vet -mod=readonly ./...
+	go test -mod=readonly -count=1 ./...
+test:
+	go test -mod=readonly -count=1 ./...
+race:
+	go test -mod=readonly -race ./...
