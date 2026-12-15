@@ -1,8 +1,8 @@
 # Aster Gateway (`aster-gateway`)
 
-Declarative edge gateway configuration for **Aster**. This repository holds the [Envoy Gateway](https://gateway.envoyproxy.io/) resources that sit in front of the Aster services: [Kubernetes Gateway API](https://gateway-api.sigs.k8s.io/) objects plus Envoy Gateway policies. It contains no application code.
+Declarative edge gateway configuration for **Aster**. This repository holds the [Envoy Gateway](https://gateway.envoyproxy.io/) resources that sit in front of the Aster services: [Kubernetes Gateway API](https://gateway-api.sigs.k8s.io/) objects plus Envoy Gateway policies. The current application gateways live separately under [kratos/](kratos/README.md).
 
-> **Status: scaffold.** No gateway resources yet. They arrive with roadmap step **C3**, after identity can issue internal tokens (C1) and the services verify them locally (C2). Until then the two Go gateways in [`aster-server`](https://github.com/AsterLabsHQ/aster-server) (`cmd/business-gateway`, `cmd/openapi-gateway`) remain the entry points.
+> **Envoy status: scaffold.** No gateway resources yet. They arrive with roadmap step **C3**, after identity can issue internal tokens (C1) and the services verify them locally (C2). Until then the two Go gateways in [kratos/cmd](kratos/cmd) (`business-gateway`, `openapi-gateway`) remain the entry points.
 
 ## Scope
 
@@ -30,6 +30,7 @@ Out of scope:
 
 ```text
 aster-gateway/
+├── kratos/       # Current Go listeners with separate Wire injectors
 ├── gateway/      # GatewayClass, Gateway, listeners and TLS
 ├── routes/       # HTTPRoute objects rendered from aster-server route declarations
 ├── policies/     # SecurityPolicy (ext_authz), BackendTrafficPolicy (rate limits, timeouts), ClientTrafficPolicy
