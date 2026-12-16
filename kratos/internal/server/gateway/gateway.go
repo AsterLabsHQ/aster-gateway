@@ -30,11 +30,12 @@ import (
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/conf"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/infra/discovery"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/httpbase"
+	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/server/lifecycle"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/service/httperr"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/pkg/telemetry"
 )
 
-var ProviderSet = wire.NewSet(discovery.New, NewHTTPServer, NewApp)
+var ProviderSet = wire.NewSet(discovery.New, NewTransports, NewHTTPServer, NewApp)
 
 type policy uint8
 
@@ -57,12 +58,12 @@ type Routes struct {
 	entries []route
 }
 
-func NewApp(cfg conf.Config, srv *kratoshttp.Server) *kratos.App {
-	return kratos.New(kratos.Name("ones-"+string(cfg.Role)),
-		kratos.Server(srv), kratos.StopTimeout(httpbase.GracefulStopTimeout(cfg.HTTP.Timeout)))
+func NewApp(cfg conf.Config, srv *kratoshttp.Server, state *lifecycle.State, transports *Transports) *kratos.App {
+	opts := state.Options(httpbase.GracefulStopTimeout(cfg.HTTP.Timeout), transports.check)
+	return kratos.New(append(opts, kratos.Name("ones-"+string(cfg.Role)), state.Server(srv))...)
 }
 
-func NewHTTPServer(cfg conf.Config, logger *slog.Logger, routes Routes, d discovery.Discovery) (*kratoshttp.Server, func(), error) {
+func NewHTTPServer(cfg conf.Config, logger *slog.Logger, routes Routes, d discovery.Discovery, transports *Transports) (*kratoshttp.Server, func(), error) {
 	if !cfg.Role.Gateway() || cfg.Role != routes.role || len(routes.entries) == 0 {
 		return nil, nil, errors.New("invalid gateway role")
 	}
@@ -106,7 +107,7 @@ func NewHTTPServer(cfg conf.Config, logger *slog.Logger, routes Routes, d discov
 			continue
 		}
 		if backends[entry.owner] == nil {
-			pick, stop, err := upstream(cfg, d, entry.owner)
+			pick, stop, err := upstream(cfg, d, entry.owner, transports)
 			if err != nil {
 				cleanup()
 				return nil, nil, err
@@ -141,22 +142,36 @@ type backend struct {
 type acquire func() (*backend, func(), bool)
 
 func newBackend(origin *url.URL) (*backend, func(), error) {
+	t := transportPair(origin, nil)
+	return t, t.closeIdle, nil
+}
+
+func (t *backend) closeIdle() {
+	t.reads.CloseIdleConnections()
+	t.writes.CloseIdleConnections()
+}
+
+func transportPair(origin *url.URL, generation *generation) *backend {
 	t := &backend{origin: origin, reads: httpbase.NewUpstreamTransport(), writes: httpbase.NewUpstreamTransport()}
+	if generation != nil {
+		generation.configure(t.reads)
+		generation.configure(t.writes)
+	}
 	// net/http can replay even a POST carrying Idempotency-Key on a reused
 	// connection. Start mutations on fresh connections and disable HTTP/2 retries.
 	t.writes.DisableKeepAlives = true
 	t.writes.Protocols = new(http.Protocols)
 	t.writes.Protocols.SetHTTP1(true)
-	// A clone of a used default transport may already offer h2 over ALPN, and
-	// an HTTP/1-only transport would then speak HTTP/1 on an h2 connection.
+	// Transport.Clone itself initializes the default h2 settings. Restrict
+	// ALPN too, so an HTTP/1-only writer never negotiates h2.
 	if t.writes.TLSClientConfig == nil {
 		t.writes.TLSClientConfig = &tls.Config{}
 	}
 	t.writes.TLSClientConfig.NextProtos = []string{"http/1.1"}
-	return t, func() { t.reads.CloseIdleConnections(); t.writes.CloseIdleConnections() }, nil
+	return t
 }
 
-func upstream(cfg conf.Config, d discovery.Discovery, role conf.Role) (acquire, func(), error) {
+func upstream(cfg conf.Config, d discovery.Discovery, role conf.Role, transports *Transports) (acquire, func(), error) {
 	if cfg.Discovery.Mode == conf.DiscoveryDynamic {
 		pool, stop, err := discovery.Watch(d.HTTP, role.ServiceName(), "http", newBackend)
 		if err != nil {
@@ -167,6 +182,12 @@ func upstream(cfg conf.Config, d discovery.Discovery, role conf.Role) (acquire, 
 	origin := cfg.Upstreams[role]
 	if origin == nil {
 		return nil, nil, errors.New("missing gateway upstream for " + string(role))
+	}
+	if cfg.Discovery.Mode == conf.DiscoveryK8s {
+		if transports == nil || origin.Scheme != "https" {
+			return nil, nil, errors.New("missing HTTPS transport for " + string(role))
+		}
+		return func() (*backend, func(), bool) { return transports.acquire(role) }, func() {}, nil
 	}
 	t, stop, _ := newBackend(origin)
 	return func() (*backend, func(), bool) { return t, func() {}, true }, stop, nil

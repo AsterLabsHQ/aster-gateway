@@ -56,7 +56,8 @@ const (
 // DiscoveryConfig is limited to process and transport settings. The registry
 // adapter owns its provider configuration and credentials.
 type DiscoveryConfig struct {
-	Mode DiscoveryMode
+	Mode          DiscoveryMode
+	CA, Cert, Key string // outbound mTLS file paths in k8s mode
 }
 
 func (r Role) ServiceName() string { return "aster." + string(r) }
@@ -65,8 +66,20 @@ func loadDiscovery(cfg *Config, getenv func(string) string, addIssue func(string
 	switch mode := DiscoveryMode(getenv("ONES_DISCOVERY_MODE")); mode {
 	case "", DiscoveryStatic:
 		cfg.Discovery.Mode = DiscoveryStatic
-	case DiscoveryDynamic, DiscoveryK8s:
+	case DiscoveryDynamic:
 		cfg.Discovery.Mode = mode
+	case DiscoveryK8s:
+		cfg.Discovery.Mode = mode
+		required := func(name string) string {
+			path := strings.TrimSpace(getenv(name))
+			if path == "" {
+				addIssue(name, name+" requires a file path in k8s mode")
+			}
+			return path
+		}
+		cfg.Discovery.CA = required("ONES_UPSTREAM_CA")
+		cfg.Discovery.Cert = required("ONES_UPSTREAM_CERT")
+		cfg.Discovery.Key = required("ONES_UPSTREAM_KEY")
 	default:
 		addIssue("ONES_DISCOVERY_MODE", "ONES_DISCOVERY_MODE must be static, dynamic or k8s")
 	}
