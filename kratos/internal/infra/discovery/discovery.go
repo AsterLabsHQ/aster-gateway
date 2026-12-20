@@ -13,7 +13,7 @@ import (
 	"github.com/go-kratos/kratos/v2/registry"
 )
 
-// Discovery is empty in static mode.
+// Discovery is empty in static and k8s modes.
 type Discovery struct {
 	HTTP registry.Discovery
 }

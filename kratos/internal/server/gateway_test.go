@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/go-kratos/kratos/v2/registry"
 
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/conf"
 	"github.com/AsterLabsHQ/aster-gateway/kratos/internal/infra/discovery"
@@ -332,5 +335,92 @@ func TestNoImplicitProxyRoutesOrMutationRetries(t *testing.T) {
 	gw.ServeHTTP(rec, req)
 	if rec.Code != 502 || sent.Load() != 1 {
 		t.Fatalf("upstream calls %d status %d", sent.Load(), rec.Code)
+	}
+}
+
+// refusingDiscovery fails the test if a k8s-mode gateway consults a registry.
+type refusingDiscovery struct{ t *testing.T }
+
+func (d refusingDiscovery) GetService(context.Context, string) ([]*registry.ServiceInstance, error) {
+	d.t.Error("k8s mode read the registry")
+	return nil, errors.New("unexpected registry read")
+}
+
+func (d refusingDiscovery) Watch(context.Context, string) (registry.Watcher, error) {
+	d.t.Error("k8s mode watched the registry")
+	return nil, errors.New("unexpected registry watch")
+}
+
+// k8s mode forwards over HTTPS to fixed Service URLs without any registry.
+// The test CA stands in for the private roots that arrive with B3-3b.
+func TestGatewayK8sForwardsOverHTTPS(t *testing.T) {
+	var reads, writes atomic.Int32
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.TLS == nil:
+			t.Error("upstream request without TLS")
+		case r.Method == http.MethodGet && r.URL.Path == "/healthz":
+			reads.Add(1)
+		case r.Method == http.MethodPost && r.URL.Path == "/open/v1/search":
+			// Writes stay on HTTP/1.1 even when the upstream offers h2.
+			if r.ProtoMajor != 1 {
+				t.Errorf("write used %s", r.Proto)
+			}
+			writes.Add(1)
+		default:
+			t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	upstream.EnableHTTP2 = true
+	upstream.StartTLS()
+	defer upstream.Close()
+	// NewUpstreamTransport clones the default transport. Swap in a clone that
+	// trusts the test CA and, like a default transport that has already been
+	// used, offers h2 over ALPN.
+	original := http.DefaultTransport
+	trusted := original.(*http.Transport).Clone()
+	trusted.TLSClientConfig = upstream.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
+	trusted.TLSClientConfig.NextProtos = []string{"h2", "http/1.1"}
+	http.DefaultTransport = trusted
+	t.Cleanup(func() { http.DefaultTransport = original })
+	env := map[string]string{"ONES_DISCOVERY_MODE": "k8s", "ONES_DATABASE_URL": "postgres://localhost/unused"}
+	for _, role := range backendRoles {
+		env["ONES_"+strings.ToUpper(string(role))+"_URL"] = upstream.URL
+	}
+	for _, role := range []conf.Role{conf.RoleBusinessGateway, conf.RoleOpenAPIGateway} {
+		cfg, err := conf.Load(role, func(key string) string { return env[key] })
+		if err != nil {
+			t.Fatal(err)
+		}
+		routes := gateway.BusinessRoutes()
+		if role == conf.RoleOpenAPIGateway {
+			routes = gateway.OpenAPIRoutes()
+		}
+		srv, cleanup, err := gateway.NewHTTPServer(cfg, slog.New(slog.DiscardHandler), routes, discovery.Discovery{HTTP: refusingDiscovery{t}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := httptest.NewRecorder()
+		srv.ServeHTTP(read, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+		req := httptest.NewRequest(http.MethodPost, "/open/v1/search", strings.NewReader("body"))
+		req.Host = "studio.example.test"
+		req.Header.Set("Origin", "https://studio.example.test")
+		req.Header.Set("Idempotency-Key", "operation")
+		if role == conf.RoleOpenAPIGateway {
+			req.Header.Set("Authorization", "Bearer "+oauthTestAccessToken)
+		} else {
+			req.Header.Set("Cookie", "ones_session=fixture")
+			req.Header.Set("X-CSRF-Token", "csrf")
+		}
+		write := httptest.NewRecorder()
+		srv.ServeHTTP(write, req)
+		cleanup()
+		if read.Code != http.StatusNoContent || write.Code != http.StatusNoContent {
+			t.Fatalf("%s: read %d, write %d %s", role, read.Code, write.Code, write.Body)
+		}
+	}
+	if reads.Load() != 2 || writes.Load() != 2 {
+		t.Fatalf("upstream served %d reads and %d writes over HTTPS", reads.Load(), writes.Load())
 	}
 }
