@@ -322,6 +322,8 @@ func BusinessRoutes() Routes {
 		{"POST", "/open/v1/projects/{projectId}/records/batch-update:apply", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/batch-transition:preview", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/batch-transition:apply", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/records/batch-transition:targets", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/records:rank", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/batch-node-action:preview", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/batch-node-action:apply", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/batch-lifecycle:preview", "workitem", business},
