@@ -319,6 +319,7 @@ POST	/open/v1/projects/{projectId}/records/batch-update:apply	workitem	true	true
 POST	/open/v1/projects/{projectId}/records/batch-transition:preview	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/batch-transition:apply	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/batch-transition:targets	workitem	true	false
+POST	/open/v1/projects/{projectId}/records:capabilities	workitem	true	false
 POST	/open/v1/projects/{projectId}/records:rank	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/batch-node-action:preview	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/batch-node-action:apply	workitem	true	false
