@@ -12,7 +12,7 @@ import (
 
 func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	panic(wire.Build(
-		wire.FieldsOf(new(*process.Runtime), "Config", "Logger"),
+		wire.FieldsOf(new(*process.Runtime), "Config", "Logger", "Telemetry", "Lifecycle"),
 		gateway.OpenAPIRoutes, gateway.ProviderSet,
 	))
 }
