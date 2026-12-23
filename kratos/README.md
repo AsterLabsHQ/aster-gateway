@@ -82,6 +82,8 @@ docker build --build-arg ASTER_COMMAND=openapi-gateway -t aster-openapi:local .
 
 每代 Transport 还会在约 20 分钟（±10% 抖动）后轮换。切换后新请求使用新连接池，旧池立即关闭空闲连接，等在途响应及流结束后回收，最多等请求超时加 5 秒。
 
+`local_root` 和 `peer_root` 取有效期最长的已验证链的根；有效期相同时，取到期更晚的根。
+
 换根时先下发双根、核对两侧指纹，再切换签发方并重签叶证。至少观察 22 分钟加排空宽限，检查两侧所有 `local_root` 或 `peer_root` 为旧根指纹的序列。确认 `ones.tls.connections.active` 归零、`ones.tls.handshakes` 不再增长，且回退不依赖旧根后，才能撤掉旧根。
 
 | OTel 指标 | 含义与属性 |

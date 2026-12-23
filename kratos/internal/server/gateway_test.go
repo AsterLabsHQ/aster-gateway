@@ -254,6 +254,38 @@ func TestGatewayStreamsBeforeCompletion(t *testing.T) {
 	}
 }
 
+func TestGatewayAbortsTruncatedResponse(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "partial")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler) // the connection drops mid-response
+	}))
+	defer up.Close()
+	gw := httptest.NewUnstartedServer(gatewayFixture(t, httpRoleConfig(t, conf.RoleBusinessGateway), up.URL))
+	gw.EnableHTTP2 = true
+	gw.StartTLS()
+	defer gw.Close()
+	h2 := gw.Client()
+	h1 := &http.Client{Transport: h2.Transport.(*http.Transport).Clone()}
+	h1.Transport.(*http.Transport).Protocols = new(http.Protocols)
+	h1.Transport.(*http.Transport).Protocols.SetHTTP1(true)
+	for major, client := range map[int]*http.Client{1: h1, 2: h2} {
+		client.Timeout = 5 * time.Second
+		resp, err := client.Get(gw.URL + "/open/v1/projects")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.ProtoMajor != major || resp.StatusCode != 200 || string(body) != "partial" {
+			t.Fatalf("%s %d %q", resp.Proto, resp.StatusCode, body)
+		}
+		if err == nil {
+			t.Errorf("%s: a truncated response looked complete", resp.Proto)
+		}
+	}
+}
+
 func TestGatewayTrustedEdge(t *testing.T) {
 	cfg := httpRoleConfig(t, conf.RoleBusinessGateway)
 	cfg.HTTP.TrustedAuthProxyCIDRs = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}

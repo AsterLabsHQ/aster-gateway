@@ -222,6 +222,22 @@ type incoming struct {
 	request  *http.Request
 	response http.Header
 	route    route
+	broken   bool // the upstream body failed after its headers were sent
+}
+
+// The proxy logs a failed body copy and returns normally. Without a
+// Content-Length, the client would then see a truncated 200 as complete.
+type upstreamBody struct {
+	io.ReadCloser
+	in *incoming
+}
+
+func (b upstreamBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		b.in.broken = true
+	}
+	return n, err
 }
 
 // Keep an immutable view of the original headers. The upstream proxy appends
@@ -250,8 +266,11 @@ func gatewayHandler(cfg conf.Config, engine *proxy.Proxy, entry route) kratoshtt
 		} else if !slices.Equal(original.Header.Values("X-Forwarded-Proto"), []string{"https"}) {
 			original.Header.Set("X-Forwarded-Proto", "http")
 		}
-		data := incoming{original, ctx.Response().Header(), entry}
+		data := &incoming{request: original, response: ctx.Response().Header(), route: entry}
 		engine.ServeHTTP(ctx.Response(), req.Clone(context.WithValue(req.Context(), requestKey{}, data)))
+		if data.broken {
+			panic(http.ErrAbortHandler)
+		}
 		return nil
 	}
 }
@@ -278,7 +297,7 @@ func policyMiddleware(m *config.Middleware) (middleware.MiddlewareV2, error) {
 	}
 	return middleware.Middleware(func(next http.RoundTripper) http.RoundTripper {
 		return middleware.RoundTripperFunc(func(r *http.Request) (*http.Response, error) {
-			data := r.Context().Value(requestKey{}).(incoming)
+			data := r.Context().Value(requestKey{}).(*incoming)
 			opts, _ := middleware.FromRequestContext(r.Context())
 			ep := opts.Endpoint
 			if ep.Method != data.route.method || ep.Path != data.route.path || ep.Metadata["service"] != string(data.route.owner) || mode != data.route.policy {
@@ -338,7 +357,8 @@ func (c *upstreamClient) RoundTrip(r *http.Request) (*http.Response, error) {
 	opts, _ := middleware.FromRequestContext(r.Context())
 	stream, _ := middleware.GetMetaStreamContext(opts)
 	stream.OnFinish = append(stream.OnFinish, func(*http.Request, *http.Response) { release() })
-	original := r.Context().Value(requestKey{}).(incoming).request
+	in := r.Context().Value(requestKey{}).(*incoming)
+	original := in.request
 	r.URL.Scheme, r.URL.Host = target.origin.Scheme, target.origin.Host
 	r.URL.RawQuery = original.URL.RawQuery
 	r.Host = original.Host
@@ -347,5 +367,10 @@ func (c *upstreamClient) RoundTrip(r *http.Request) (*http.Response, error) {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
 		transport = target.reads
 	}
-	return transport.RoundTrip(r)
+	resp, err := transport.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	resp.Body = upstreamBody{resp.Body, in}
+	return resp, nil
 }

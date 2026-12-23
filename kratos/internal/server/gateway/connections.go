@@ -106,11 +106,10 @@ func (g *generation) configure(tr *http.Transport) {
 			_ = s.Close()
 			return nil, err
 		}
-		chain := conn.ConnectionState().VerifiedChains[0]
 		labels := metric.WithAttributes(
 			attribute.String("direction", "client"), attribute.String("transport", "https"),
 			attribute.String("local_root", g.identity.LocalRoot()),
-			attribute.String("peer_root", tlsidentity.Fingerprint(chain[len(chain)-1])))
+			attribute.String("peer_root", tlsidentity.RootFingerprint(conn.ConnectionState().VerifiedChains)))
 		// The handshake succeeded even if retirement now prevents admission.
 		c.handshakes.Add(context.Background(), 1, labels)
 		c.mu.Lock()

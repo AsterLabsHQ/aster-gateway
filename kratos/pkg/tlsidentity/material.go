@@ -151,19 +151,35 @@ func parse(ca, cert, key []byte, now func() time.Time) (*Snapshot, error) {
 	if err != nil {
 		return nil, errors.New("chain")
 	}
-	// A chain expires with its first certificate. During rollover, keep
-	// the longest usable chain and report the root of that same chain.
-	for _, verified := range chains {
-		end := leaf.NotAfter
-		for _, c := range verified[1:] {
-			if c.NotAfter.Before(end) {
-				end = c.NotAfter
+	best, end := longestChain(chains)
+	s.notAfter, s.localRoot = end, Fingerprint(best[len(best)-1])
+	return s, nil
+}
+
+// longestChain returns the verified chain that stays valid longest, with the
+// end of its validity. A leaf usually expires before both roots of a
+// rollover, so a tie goes to the root that expires later. Otherwise the order
+// of the bundle or the verifier could keep reporting the old root.
+func longestChain(chains [][]*x509.Certificate) ([]*x509.Certificate, time.Time) {
+	var best []*x509.Certificate
+	var usable time.Time
+	for _, c := range chains {
+		end := c[0].NotAfter
+		for _, cert := range c[1:] {
+			if cert.NotAfter.Before(end) {
+				end = cert.NotAfter
 			}
 		}
-		if end.After(s.notAfter) {
-			s.notAfter = end
-			s.localRoot = Fingerprint(verified[len(verified)-1])
+		if best == nil || end.After(usable) ||
+			end.Equal(usable) && c[len(c)-1].NotAfter.After(best[len(best)-1].NotAfter) {
+			best, usable = c, end
 		}
 	}
-	return s, nil
+	return best, usable
+}
+
+// RootFingerprint identifies the root of a peer's longest-lived verified chain.
+func RootFingerprint(chains [][]*x509.Certificate) string {
+	best, _ := longestChain(chains)
+	return Fingerprint(best[len(best)-1])
 }

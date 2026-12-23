@@ -361,3 +361,27 @@ func TestIdentityMetrics(t *testing.T) {
 		t.Fatalf("reload counters = %v", counts)
 	}
 }
+
+func TestClockMovesForward(t *testing.T) {
+	cfg := testConfig(t)
+	synctest.Test(t, func(t *testing.T) {
+		var offset atomic.Int64
+		cfg.Now = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
+		const lifetime, jump = pollInterval + 20*time.Second, 15 * time.Second
+		issueWithRoots(t, nil, lifetime).write(t, cfg)
+		changes := make(chan *Snapshot, 8)
+		_, stop, err := New(cfg, slog.New(slog.DiscardHandler), nil, func(s *Snapshot) { changes <- s })
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stop()
+		<-changes
+		offset.Store(int64(jump))
+		// The next poll sees unchanged files and only shortens the timer.
+		time.Sleep(lifetime - jump)
+		synctest.Wait()
+		if len(changes) != 1 || <-changes != nil {
+			t.Fatal("open connections outlived the identity until the original timer")
+		}
+	})
+}

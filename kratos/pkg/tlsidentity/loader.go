@@ -110,11 +110,16 @@ func (l *Loader) load() (*Snapshot, error) {
 		}
 		files[i], hashes[i] = data, sha256.Sum256(data)
 	}
-	if hashes == l.hashes {
+	if hashes == l.hashes && l.current.Load() != nil {
 		// A revoked snapshot is retained for metrics only. Revalidate and
 		// republish even identical files when the wall clock recovers.
+		// While still active, follow a clock that has moved forward.
 		l.mu.Lock()
 		active := l.expiry != nil
+		remaining := l.current.Load().remaining()
+		if active && remaining > 0 && !l.stopped {
+			l.expiry.Reset(remaining)
+		}
 		l.mu.Unlock()
 		if active {
 			return nil, l.current.Load().Check()
