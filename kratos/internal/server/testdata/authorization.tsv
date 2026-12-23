@@ -5,6 +5,7 @@ GET	/open/v1/account	identity	true	false
 GET	/open/v1/account/enter	identity	true	false
 POST	/open/v1/account/session	identity	true	false
 GET	/open/v1/account/session	identity	true	false
+POST	/open/v1/account/session:renew	identity	true	false
 DELETE	/open/v1/account/session	identity	true	false
 GET	/open/v1/account/organizations	identity	true	false
 PUT	/open/v1/account/password	identity	true	false
@@ -15,6 +16,7 @@ GET	/open/v1/auth/enter	identity	true	false
 POST	/open/v1/auth/enter:complete	identity	true	false
 GET	/open/v1/auth/methods	identity	true	false
 GET	/open/v1/auth/session	identity	true	false
+POST	/open/v1/auth/session:renew	identity	true	false
 POST	/open/v1/auth/session	identity	true	false
 POST	/open/v1/auth/password-setup:inspect	identity	true	false
 POST	/open/v1/auth/password-setup:complete	identity	true	false
@@ -309,6 +311,7 @@ GET	/open/v1/projects/{projectId}/records	workitem	true	true
 POST	/open/v1/projects/{projectId}/records:query	workitem	true	true
 POST	/open/v1/projects/{projectId}/records:group	workitem	true	false
 POST	/open/v1/projects/{projectId}/records:select	workitem	true	false
+POST	/open/v1/projects/{projectId}/records:changes	workitem	true	false
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-tree	insights	true	true
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule	insights	true	true
 POST	/open/v1/records:query	workitem	true	true
