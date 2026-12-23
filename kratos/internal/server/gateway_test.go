@@ -266,9 +266,11 @@ func TestGatewayAbortsTruncatedResponse(t *testing.T) {
 	gw.StartTLS()
 	defer gw.Close()
 	h2 := gw.Client()
-	h1 := &http.Client{Transport: h2.Transport.(*http.Transport).Clone()}
-	h1.Transport.(*http.Transport).Protocols = new(http.Protocols)
-	h1.Transport.(*http.Transport).Protocols.SetHTTP1(true)
+	tr := h2.Transport.(*http.Transport).Clone()
+	tr.Protocols = new(http.Protocols)
+	tr.Protocols.SetHTTP1(true)
+	tr.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	h1 := &http.Client{Transport: tr}
 	for major, client := range map[int]*http.Client{1: h1, 2: h2} {
 		client.Timeout = 5 * time.Second
 		resp, err := client.Get(gw.URL + "/open/v1/projects")
