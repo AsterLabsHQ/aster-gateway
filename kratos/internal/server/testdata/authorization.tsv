@@ -458,3 +458,5 @@ POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attem
 POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/finish	identity	false	false
 POST	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}/stopped	identity	false	false
 GET	/open/v1/agent-runtime/v1/projects/{projectId}/runs/{runId}/attempts/{attempt}	identity	false	false
+POST	/open/v1/mcp	workitem	true	false
+POST	/open/v1/agent-runtime/v1/mcp	workitem	false	false

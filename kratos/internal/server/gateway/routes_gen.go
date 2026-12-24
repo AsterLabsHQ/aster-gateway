@@ -452,6 +452,7 @@ func BusinessRoutes() Routes {
 		{"POST", "/open/v1/tenant/agent-runtimes/{runtimeId}:revoke", "identity", business},
 		{"PUT", "/open/v1/tenant/agents/{agentId}", "identity", business},
 		{"PUT", "/open/v1/tenant/agent-limits", "identity", business},
+		{"POST", "/open/v1/mcp", "workitem", business},
 	}}
 }
 func OpenAPIRoutes() Routes {
