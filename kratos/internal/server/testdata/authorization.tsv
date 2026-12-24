@@ -311,6 +311,11 @@ GET	/open/v1/projects/{projectId}/records	workitem	true	true
 POST	/open/v1/projects/{projectId}/records:query	workitem	true	true
 POST	/open/v1/projects/{projectId}/records:group	workitem	true	false
 POST	/open/v1/projects/{projectId}/records:select	workitem	true	false
+POST	/open/v1/projects/{projectId}/record-exports	workitem	true	false
+GET	/open/v1/projects/{projectId}/record-exports	workitem	true	false
+GET	/open/v1/projects/{projectId}/record-exports/{exportId}	workitem	true	false
+POST	/open/v1/projects/{projectId}/record-exports/{exportId}:cancel	workitem	true	false
+POST	/open/v1/projects/{projectId}/record-exports/{exportId}:download	workitem	true	false
 POST	/open/v1/projects/{projectId}/records:changes	workitem	true	false
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-tree	insights	true	true
 POST	/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule	insights	true	true
