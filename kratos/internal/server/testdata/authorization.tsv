@@ -56,6 +56,8 @@ GET	/open/v1/me/recent-items	insights	true	false
 POST	/open/v1/me/recent-items	insights	true	false
 GET	/open/v1/me/notifications	project	true	false
 GET	/open/v1/me/notifications/unread-count	project	true	false
+GET	/open/v1/me/notification-preferences	project	true	false
+PUT	/open/v1/me/notification-preferences	project	true	false
 GET	/open/v1/me/followed-work-items	workitem	true	false
 POST	/open/v1/me/notifications/{notificationId}:read	project	true	false
 GET	/open/v1/me/notifications/{notificationId}/metric-digest	project	true	false

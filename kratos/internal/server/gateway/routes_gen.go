@@ -62,6 +62,8 @@ func BusinessRoutes() Routes {
 		{"POST", "/open/v1/me/recent-items", "insights", business},
 		{"GET", "/open/v1/me/notifications", "project", business},
 		{"GET", "/open/v1/me/notifications/unread-count", "project", business},
+		{"GET", "/open/v1/me/notification-preferences", "project", business},
+		{"PUT", "/open/v1/me/notification-preferences", "project", business},
 		{"GET", "/open/v1/me/followed-work-items", "workitem", business},
 		{"POST", "/open/v1/me/notifications/{notificationId}:read", "project", business},
 		{"GET", "/open/v1/me/notifications/{notificationId}/metric-digest", "project", business},
