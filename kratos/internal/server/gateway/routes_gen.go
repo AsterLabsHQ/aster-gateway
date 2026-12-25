@@ -441,6 +441,8 @@ func BusinessRoutes() Routes {
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues", "workitem", business},
 		{"PUT", "/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:copy", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:preview-type-change", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:change-type", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:archive", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:restore", "workitem", business},
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/history", "workitem", business},
