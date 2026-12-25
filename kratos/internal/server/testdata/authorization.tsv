@@ -11,6 +11,12 @@ GET	/open/v1/account/organizations	identity	true	false
 PUT	/open/v1/account/password	identity	true	false
 POST	/open/v1/account/password-setup:inspect	identity	true	false
 POST	/open/v1/account/password-setup:complete	identity	true	false
+POST	/open/v1/account/verification-codes	identity	true	false
+POST	/open/v1/account/session:by-code	identity	true	false
+POST	/open/v1/account/password:reset	identity	true	false
+GET	/open/v1/account/contacts	identity	true	false
+POST	/open/v1/account/contacts	identity	true	false
+DELETE	/open/v1/account/contacts/{kind}/{value}	identity	true	false
 POST	/open/v1/account/enter:issue	identity	true	false
 GET	/open/v1/auth/enter	identity	true	false
 POST	/open/v1/auth/enter:complete	identity	true	false
