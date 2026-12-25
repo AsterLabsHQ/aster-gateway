@@ -21,6 +21,9 @@ POST	/open/v1/auth/session	identity	true	false
 POST	/open/v1/auth/password-setup:inspect	identity	true	false
 POST	/open/v1/auth/password-setup:complete	identity	true	false
 PUT	/open/v1/me/password	identity	true	false
+GET	/open/v1/me/sessions	identity	true	false
+DELETE	/open/v1/me/sessions/{sessionId}	identity	true	false
+POST	/open/v1/me/sessions:end-others	identity	true	false
 DELETE	/open/v1/auth/session	identity	true	false
 GET	/open/v1/tenant	identity	true	false
 GET	/open/v1/tenant/members	identity	true	false
