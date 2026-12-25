@@ -437,6 +437,10 @@ PUT	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/as
 POST	/open/v1/projects/{projectId}/records/{recordId}:copy	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:preview-type-change	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:change-type	workitem	true	false
+POST	/open/v1/projects/{projectId}/records/{recordId}:terminate	workitem	true	false
+POST	/open/v1/projects/{projectId}/records/{recordId}:resume	workitem	true	false
+POST	/open/v1/projects/{projectId}/records/{recordId}:freeze	workitem	true	false
+POST	/open/v1/projects/{projectId}/records/{recordId}:unfreeze	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:archive	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:restore	workitem	true	false
 GET	/open/v1/projects/{projectId}/records/{recordId}/history	workitem	true	false
