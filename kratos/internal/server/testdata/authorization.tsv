@@ -154,6 +154,7 @@ DELETE	/open/v1/spaces/{spaceId}/notification-channels/{channelId}	project	true	
 PUT	/open/v1/spaces/{spaceId}/access-policy	project	true	false
 GET	/open/v1/spaces/{spaceId}/access-requests	project	true	false
 POST	/open/v1/spaces/{spaceId}/access-requests	project	true	false
+GET	/open/v1/spaces/{spaceId}/access-availability	project	true	false
 GET	/open/v1/spaces/{spaceId}/access-requests/{requestId}	project	true	false
 POST	/open/v1/spaces/{spaceId}/access-requests/{requestId}:decide	project	true	false
 GET	/open/v1/spaces/{spaceId}/members	project	true	false
@@ -363,6 +364,7 @@ POST	/open/v1/projects/{projectId}/records/batch-transition:preview	workitem	tru
 POST	/open/v1/projects/{projectId}/records/batch-transition:apply	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/batch-transition:targets	workitem	true	false
 POST	/open/v1/projects/{projectId}/records:capabilities	workitem	true	false
+POST	/open/v1/projects/{projectId}/records:attachments	workitem	true	false
 POST	/open/v1/projects/{projectId}/records:rank	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/batch-node-action:preview	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/batch-node-action:apply	workitem	true	false
