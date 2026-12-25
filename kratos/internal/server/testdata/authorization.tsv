@@ -140,6 +140,7 @@ DELETE	/open/v1/panorama-views/{viewId}/charts/{chartId}	insights	true	false
 POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:restore	insights	true	false
 POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:query	insights	true	true
 POST	/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown	insights	true	true
+POST	/open/v1/spaces/{spaceId}/flow-metrics:query	insights	true	false
 GET	/open/v1/spaces	project	true	false
 POST	/open/v1/spaces	project	true	false
 GET	/open/v1/spaces/recycle-bin	project	true	false

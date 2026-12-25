@@ -146,6 +146,7 @@ func BusinessRoutes() Routes {
 		{"POST", "/open/v1/panorama-views/{viewId}/charts/{chartId}:restore", "insights", business},
 		{"POST", "/open/v1/panorama-views/{viewId}/charts/{chartId}:query", "insights", business},
 		{"POST", "/open/v1/panorama-views/{viewId}/charts/{chartId}:drilldown", "insights", business},
+		{"POST", "/open/v1/spaces/{spaceId}/flow-metrics:query", "insights", business},
 		{"GET", "/open/v1/spaces", "project", business},
 		{"POST", "/open/v1/spaces", "project", business},
 		{"GET", "/open/v1/spaces/recycle-bin", "project", business},
