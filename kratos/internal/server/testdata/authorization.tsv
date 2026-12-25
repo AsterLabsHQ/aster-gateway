@@ -61,6 +61,8 @@ PUT	/open/v1/tenant/permission-groups/{groupId}	identity	true	false
 GET	/open/v1/tenant/work-calendar	planning	true	false
 PUT	/open/v1/tenant/work-calendar	planning	true	false
 POST	/open/v1/tenant/work-calendar:preview	planning	true	false
+GET	/open/v1/tenant/members/{memberId}/work-time	planning	true	false
+PUT	/open/v1/tenant/members/{memberId}/work-time	planning	true	false
 GET	/open/v1/holiday-calendars	planning	true	false
 GET	/open/v1/holiday-calendars/{region}/{year}	planning	true	false
 PUT	/open/v1/holiday-calendars/{region}/{year}	planning	true	false

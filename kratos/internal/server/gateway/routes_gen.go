@@ -67,6 +67,8 @@ func BusinessRoutes() Routes {
 		{"GET", "/open/v1/tenant/work-calendar", "planning", business},
 		{"PUT", "/open/v1/tenant/work-calendar", "planning", business},
 		{"POST", "/open/v1/tenant/work-calendar:preview", "planning", business},
+		{"GET", "/open/v1/tenant/members/{memberId}/work-time", "planning", business},
+		{"PUT", "/open/v1/tenant/members/{memberId}/work-time", "planning", business},
 		{"GET", "/open/v1/holiday-calendars", "planning", business},
 		{"GET", "/open/v1/holiday-calendars/{region}/{year}", "planning", business},
 		{"PUT", "/open/v1/holiday-calendars/{region}/{year}", "planning", business},
