@@ -168,6 +168,8 @@ GET	/open/v1/projects	project	true	true
 POST	/open/v1/projects	project	true	false
 GET	/open/v1/projects/recycle-bin	project	true	false
 GET	/open/v1/projects/{projectId}/lifecycle	project	true	false
+GET	/open/v1/projects/{projectId}/settings	project	true	false
+PUT	/open/v1/projects/{projectId}/settings	project	true	false
 DELETE	/open/v1/projects/{projectId}	project	true	false
 POST	/open/v1/projects/recycle-bin/{projectId}:restore	project	true	false
 POST	/open/v1/projects:preview	project	true	false
@@ -386,6 +388,7 @@ POST	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/r
 POST	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues	workitem	true	false
 GET	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/review-issues	workitem	true	true
 PUT	/open/v1/projects/{projectId}/records/{recordId}/node-flow/nodes/{nodeId}/assignees	workitem	true	false
+POST	/open/v1/projects/{projectId}/records/{recordId}:copy	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:archive	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:restore	workitem	true	false
 GET	/open/v1/projects/{projectId}/records/{recordId}/history	workitem	true	false
