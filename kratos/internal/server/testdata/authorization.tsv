@@ -441,6 +441,9 @@ POST	/open/v1/projects/{projectId}/records/{recordId}:terminate	workitem	true	fa
 POST	/open/v1/projects/{projectId}/records/{recordId}:resume	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:freeze	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:unfreeze	workitem	true	false
+GET	/open/v1/projects/{projectId}/sprints	workitem	true	false
+GET	/open/v1/projects/{projectId}/records/{recordId}/sprint-report	workitem	true	false
+POST	/open/v1/projects/{projectId}/records/{recordId}:move-sprint-items	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:archive	workitem	true	false
 POST	/open/v1/projects/{projectId}/records/{recordId}:restore	workitem	true	false
 GET	/open/v1/projects/{projectId}/records/{recordId}/history	workitem	true	false
