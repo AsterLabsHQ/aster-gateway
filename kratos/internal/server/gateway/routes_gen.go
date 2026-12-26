@@ -443,6 +443,8 @@ func BusinessRoutes() Routes {
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:copy", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:preview-type-change", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:change-type", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:preview-move", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:move", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:terminate", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:resume", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:freeze", "workitem", business},
