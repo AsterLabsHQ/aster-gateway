@@ -382,6 +382,8 @@ func BusinessRoutes() Routes {
 		{"GET", "/open/v1/projects/{projectId}/record-batches/{batchId}", "workitem", business},
 		{"GET", "/open/v1/projects/{projectId}/record-batches/{batchId}/rejections", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/record-batches/{batchId}:cancel", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/member-handovers:preview", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/member-handovers", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records:changes", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/views/{viewId}/records:query-tree", "insights", business},
 		{"POST", "/open/v1/projects/{projectId}/views/{viewId}/records:query-schedule", "insights", business},
