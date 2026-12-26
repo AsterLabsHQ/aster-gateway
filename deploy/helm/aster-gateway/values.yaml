@@ -1,0 +1,68 @@
+# Install one release in the namespace of the aster-server chart. The backends
+# accept only the service accounts business-gateway and openapi-gateway of their
+# own namespace, so these names are fixed. See deploy/helm/README.md.
+
+# As in the aster-server chart.
+primaryDomain: ""
+tenantAddressMode: single
+# Networks of the proxies that end TLS and overwrite the forwarding headers.
+# Without them the gateways do not see the scheme and address of the client.
+trustedProxyCidrs: []
+
+image:
+  registry: ghcr.io/asterlabshq
+  # The images are aster-business and aster-openapi.
+  tag: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+# Seconds. Five more than httpTimeoutSeconds of the aster-server chart, so that
+# the answer of a backend that ran out of time still arrives.
+timeoutSeconds: 15
+drainWaitSeconds: 10
+
+# Settings for both gateways. Secrets do not belong here.
+env: {}
+
+gateways:
+  business-gateway:
+    replicas: 2
+    resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 256Mi}}
+    env: {}
+    # Replaces the tag, for example sha256:…
+    digest: ""
+    # For a load balancer or an edge gateway that needs settings.
+    service: {type: ClusterIP, annotations: {}}
+  openapi-gateway:
+    replicas: 2
+    resources: {requests: {cpu: 100m, memory: 64Mi}, limits: {memory: 256Mi}}
+    env: {}
+    digest: ""
+    service: {type: ClusterIP, annotations: {}}
+
+tls:
+  # The same CA and trust domain as in the aster-server chart.
+  issuerRef:
+    name: ""
+    kind: Issuer
+    group: cert-manager.io
+  trustDomain: aster.local
+  clusterDomain: cluster.local
+  duration: 720h
+  renewBefore: 240h
+  # ConfigMap with the CA bundle, for example from trust-manager. It allows two
+  # roots during a change of the CA. When empty, ca.crt of the certificate is used.
+  caBundle:
+    configMap: ""
+    key: ca.crt
+
+telemetry:
+  enabled: false
+  # OTLP collector, for example http://otel-collector.observability:4318
+  endpoint: ""
+  insecure: false
+
+networkPolicy:
+  enabled: true
+  # Peers that may connect, as in "from" of a NetworkPolicy. Empty allows all.
+  from: []

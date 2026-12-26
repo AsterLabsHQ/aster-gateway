@@ -1,0 +1,8 @@
+apiVersion: v2
+name: aster-gateway
+description: The business and open platform gateways of Aster
+type: application
+version: 0.1.0
+# Overridden by image.tag. The images are built by kratos/Dockerfile.
+appVersion: master
+kubeVersion: ">=1.29.0-0"

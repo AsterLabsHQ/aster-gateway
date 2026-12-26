@@ -1,0 +1,19 @@
+primaryDomain: aster.example.invalid
+tenantAddressMode: subdomain
+trustedProxyCidrs: [10.42.0.0/16]
+image: {tag: sha-1234567, pullSecrets: [ghcr]}
+timeoutSeconds: 40
+env: {ONES_OTEL_SAMPLE_RATIO: "0.1"}
+gateways:
+  business-gateway:
+    replicas: 3
+    digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+    env: {ONES_OTEL_SAMPLE_RATIO: "0.5"}
+    service: {type: LoadBalancer, annotations: {example.invalid/class: internal}}
+tls:
+  issuerRef: {name: aster-internal, kind: ClusterIssuer}
+  caBundle: {configMap: aster-ca}
+telemetry: {enabled: true, endpoint: "http://otel-collector.observability:4318", insecure: true}
+networkPolicy:
+  from:
+    - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress}}

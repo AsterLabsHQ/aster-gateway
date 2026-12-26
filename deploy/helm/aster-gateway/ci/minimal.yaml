@@ -1,0 +1,3 @@
+primaryDomain: aster.example.invalid
+tls:
+  issuerRef: {name: aster-internal}
