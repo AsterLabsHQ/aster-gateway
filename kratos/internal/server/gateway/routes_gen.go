@@ -450,6 +450,8 @@ func BusinessRoutes() Routes {
 		{"GET", "/open/v1/projects/{projectId}/sprints", "workitem", business},
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/sprint-report", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:move-sprint-items", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:update-field-group", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/records:query-history", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:archive", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}:restore", "workitem", business},
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/history", "workitem", business},
