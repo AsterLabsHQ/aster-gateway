@@ -491,6 +491,9 @@ POST	/open/v1/projects/{projectId}/records/{recordId}/links	workitem	true	true
 GET	/open/v1/projects/{projectId}/records/{recordId}/link-candidates	workitem	true	true
 POST	/open/v1/projects/{projectId}/links	workitem	true	true
 DELETE	/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}	workitem	true	true
+GET	/open/v1/projects/{projectId}/records/{recordId}/development-links	workitem	true	true
+POST	/open/v1/projects/{projectId}/development-links:report	workitem	true	true
+DELETE	/open/v1/projects/{projectId}/records/{recordId}/development-links/{linkId}	workitem	true	true
 POST	/open/v1/projects/{projectId}/links/{relationId}:replace	workitem	true	true
 GET	/open/v1/projects/{projectId}/automation-templates	project	true	false
 GET	/open/v1/projects/{projectId}/automation-executors	project	true	false

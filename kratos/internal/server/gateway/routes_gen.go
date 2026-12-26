@@ -497,6 +497,9 @@ func BusinessRoutes() Routes {
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/link-candidates", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/links", "workitem", business},
 		{"DELETE", "/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", "workitem", business},
+		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/development-links", "workitem", business},
+		{"POST", "/open/v1/projects/{projectId}/development-links:report", "workitem", business},
+		{"DELETE", "/open/v1/projects/{projectId}/records/{recordId}/development-links/{linkId}", "workitem", business},
 		{"POST", "/open/v1/projects/{projectId}/links/{relationId}:replace", "workitem", business},
 		{"GET", "/open/v1/projects/{projectId}/automation-templates", "project", business},
 		{"GET", "/open/v1/projects/{projectId}/automation-executors", "project", business},
@@ -652,6 +655,9 @@ func OpenAPIRoutes() Routes {
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/link-candidates", "workitem", installation},
 		{"POST", "/open/v1/projects/{projectId}/links", "workitem", installation},
 		{"DELETE", "/open/v1/projects/{projectId}/links/{relationId}/{sourceId}/{targetId}", "workitem", installation},
+		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/development-links", "workitem", installation},
+		{"POST", "/open/v1/projects/{projectId}/development-links:report", "workitem", installation},
+		{"DELETE", "/open/v1/projects/{projectId}/records/{recordId}/development-links/{linkId}", "workitem", installation},
 		{"POST", "/open/v1/projects/{projectId}/links/{relationId}:replace", "workitem", installation},
 	}}
 }
