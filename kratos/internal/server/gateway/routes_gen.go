@@ -470,6 +470,8 @@ func BusinessRoutes() Routes {
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", "workitem", business},
 		{"PATCH", "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", "workitem", business},
 		{"DELETE", "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}", "workitem", business},
+		{"PUT", "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}", "workitem", business},
+		{"DELETE", "/open/v1/projects/{projectId}/records/{recordId}/comments/{commentId}/reactions/{key}", "workitem", business},
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/time-entries", "planning", business},
 		{"GET", "/open/v1/projects/{projectId}/records/{recordId}/time-entries/summary", "planning", business},
 		{"POST", "/open/v1/projects/{projectId}/records/{recordId}/time-entries", "planning", business},

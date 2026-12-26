@@ -4,7 +4,7 @@
 
 | 命令 | 监听环境变量 | 默认值 | 入口 |
 |---|---|---|---|
-| [business-gateway](cmd/business-gateway) | ONES_BUSINESS_GATEWAY_ADDR，回退到 ONES_HTTP_ADDR | 127.0.0.1:8080 | 517 项，含账号和成员会话 |
+| [business-gateway](cmd/business-gateway) | ONES_BUSINESS_GATEWAY_ADDR，回退到 ONES_HTTP_ADDR | 127.0.0.1:8080 | 519 项，含账号和成员会话 |
 | [openapi-gateway](cmd/openapi-gateway) | ONES_OPENAPI_GATEWAY_ADDR | 127.0.0.1:8081 | 109 项，含 OAuth，清除 Cookie |
 
 两侧共享 108 项，12 个 Agent 专用操作不可达。两个进程可分别运行，接受空参数或 serve。GET /healthz 转发到身份服务，只有上游可用才会健康。两个监听不要向同一主机的同一端口绑定。
