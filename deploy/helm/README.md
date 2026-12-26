@@ -6,7 +6,7 @@
 
 - 先在同一命名空间装好 aster-server 的 Chart。后端只认本命名空间内的这两个服务账号，所以名称固定，一个命名空间只装一份。
 - `primaryDomain`、`tenantAddressMode`、`tls.issuerRef`、`tls.trustDomain` 和 `tls.caBundle` 与后端一致。
-- 用 [Dockerfile](../../kratos/Dockerfile) 构建 `aster-business` 和 `aster-openapi` 两个镜像并推送，用 `image.registry` 指定仓库。目前没有自动发布。
+- [CI](../../.github/workflows/ci.yml) 在 `master` 和版本标签通过检查后发布 `aster-business` 和 `aster-openapi` 两个镜像。用 `image.tag` 固定版本，例如 `sha-<7 位提交号>`，私有仓库另设 `image.pullSecrets`。
 
 ## 安装
 
