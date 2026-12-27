@@ -39,9 +39,6 @@ func (r Role) listener(getenv func(string) string) (string, string) {
 	if addr := getenv(key); addr != "" {
 		return key, addr
 	}
-	if r == RoleBusinessGateway && getenv("ONES_HTTP_ADDR") != "" {
-		return "ONES_HTTP_ADDR", getenv("ONES_HTTP_ADDR")
-	}
 	return key, "127.0.0.1:" + loopbackPorts[r]
 }
 
