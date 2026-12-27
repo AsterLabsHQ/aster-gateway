@@ -290,6 +290,7 @@ PATCH	/open/v1/projects/{projectId}/views/{viewId}/fixed-membership	insights	tru
 DELETE	/open/v1/projects/{projectId}/views/{viewId}	insights	true	false
 GET	/open/v1/projects/{projectId}/views/{viewId}/charts	insights	true	true
 POST	/open/v1/projects/{projectId}/views/{viewId}/charts	insights	true	false
+POST	/open/v1/projects/{projectId}/views/{viewId}/charts:preview	insights	true	false
 GET	/open/v1/projects/{projectId}/views/{viewId}/charts/recycle-bin	insights	true	false
 GET	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}	insights	true	true
 PUT	/open/v1/projects/{projectId}/views/{viewId}/charts/{chartId}	insights	true	false
@@ -311,6 +312,7 @@ GET	/open/v1/metric-boards/{boardId}/access	insights	true	false
 PUT	/open/v1/metric-boards/{boardId}/access	insights	true	false
 GET	/open/v1/metric-boards/{boardId}/charts	insights	true	true
 POST	/open/v1/metric-boards/{boardId}/charts	insights	true	false
+POST	/open/v1/metric-boards/{boardId}/charts:preview	insights	true	false
 GET	/open/v1/metric-boards/{boardId}/charts/recycle-bin	insights	true	false
 GET	/open/v1/metric-boards/{boardId}/charts/{chartId}	insights	true	true
 PUT	/open/v1/metric-boards/{boardId}/charts/{chartId}	insights	true	false
