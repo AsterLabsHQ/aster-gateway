@@ -31,6 +31,7 @@ Out of scope:
 ```text
 aster-gateway/
 ├── kratos/       # Current Go listeners with separate Wire injectors
+├── deploy/helm/  # Helm chart of the current Go listeners
 ├── gateway/      # GatewayClass, Gateway, listeners and TLS
 ├── routes/       # HTTPRoute objects rendered from aster-server route declarations
 ├── policies/     # SecurityPolicy (ext_authz), BackendTrafficPolicy (rate limits, timeouts), ClientTrafficPolicy

@@ -1,0 +1,196 @@
+{{- $root := . }}
+{{- $tls := .Values.tls }}
+{{- $ports := dict "business-gateway" 8080 "openapi-gateway" 8081 }}
+{{- $images := dict "business-gateway" "aster-business" "openapi-gateway" "aster-openapi" }}
+{{- range $name := list "business-gateway" "openapi-gateway" }}
+{{- $gateway := index $root.Values.gateways $name }}
+{{- $labels := dict "root" $root "name" $name }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+spec:
+  secretName: {{ $name }}-tls
+  duration: {{ $tls.duration }}
+  renewBefore: {{ $tls.renewBefore }}
+  privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Always}
+  usages: [digital signature, client auth]
+  # The backends read the service account from this one URI.
+  uris: ["spiffe://{{ $tls.trustDomain }}/ns/{{ $root.Release.Namespace }}/sa/{{ $name }}"]
+  issuerRef:
+    name: {{ required "tls.issuerRef.name is required" $tls.issuerRef.name }}
+    kind: {{ $tls.issuerRef.kind }}
+    group: {{ $tls.issuerRef.group }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+  {{- with $gateway.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $gateway.service.type }}
+  selector: {{- include "aster.selector" $labels | nindent 4 }}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {{- include "aster.selector" $labels | nindent 6 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+spec:
+  replicas: {{ $gateway.replicas }}
+  selector:
+    matchLabels: {{- include "aster.selector" $labels | nindent 6 }}
+  strategy:
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels: {{- include "aster.labels" $labels | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ include "aster.grace" $root }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      {{- with $root.Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "aster.selector" $labels | nindent 14 }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $root.Values.image.registry }}/{{ index $images $name }}{{ if $gateway.digest }}@{{ $gateway.digest }}{{ else }}:{{ $root.Values.image.tag | default $root.Chart.AppVersion }}{{ end }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          args: [serve]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          ports:
+            - {name: http, containerPort: {{ index $ports $name }}}
+          env:
+            - name: ONES_{{ $name | upper | replace "-" "_" }}_ADDR
+              value: "0.0.0.0:{{ index $ports $name }}"
+            - name: ONES_PRIMARY_DOMAIN
+              value: {{ required "primaryDomain is required" $root.Values.primaryDomain | quote }}
+            - name: ONES_TENANT_ADDRESS_MODE
+              value: {{ $root.Values.tenantAddressMode }}
+            {{- with $root.Values.trustedProxyCidrs }}
+            - name: ONES_GATEWAY_TRUSTED_PROXY_CIDRS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: ONES_GATEWAY_TIMEOUT
+              value: {{ $root.Values.timeoutSeconds }}s
+            - name: ONES_DRAIN_WAIT
+              value: {{ $root.Values.drainWaitSeconds }}s
+            - name: ONES_DISCOVERY_MODE
+              value: k8s
+            {{- range $service := list "identity" "project" "workitem" "planning" "insights" }}
+            - name: ONES_{{ upper $service }}_URL
+              value: https://{{ $service }}.{{ $root.Release.Namespace }}.svc.{{ $tls.clusterDomain }}:8443
+            {{- end }}
+            - name: ONES_UPSTREAM_CA
+              value: /run/aster/{{ if $tls.caBundle.configMap }}ca/{{ $tls.caBundle.key }}{{ else }}tls/ca.crt{{ end }}
+            - name: ONES_UPSTREAM_CERT
+              value: /run/aster/tls/tls.crt
+            - name: ONES_UPSTREAM_KEY
+              value: /run/aster/tls/tls.key
+            {{- if $root.Values.telemetry.enabled }}
+            - name: ONES_OTEL_ENABLED
+              value: "true"
+            - name: ONES_OTEL_SERVICE_NAME
+              value: ones-{{ $name }}
+            - name: ONES_OTEL_EXPORTER_OTLP_ENDPOINT
+              value: {{ required "telemetry.endpoint is required" $root.Values.telemetry.endpoint | quote }}
+            - name: ONES_OTEL_INSECURE
+              value: {{ $root.Values.telemetry.insecure | quote }}
+            {{- end }}
+            {{- /* Do not repeat a name that is set above. */}}
+            {{- range $key, $value := merge (deepCopy $gateway.env) $root.Values.env }}
+            - name: {{ $key }}
+              value: {{ $value | quote }}
+            {{- end }}
+          startupProbe:
+            exec: {command: [/usr/local/bin/ones, probe, startup]}
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 20
+          readinessProbe:
+            exec: {command: [/usr/local/bin/ones, probe, ready]}
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            exec: {command: [/usr/local/bin/ones, probe, live]}
+            periodSeconds: 15
+            timeoutSeconds: 3
+          lifecycle:
+            preStop:
+              exec: {command: [/usr/local/bin/ones, drain]}
+          resources: {{- toYaml $gateway.resources | nindent 12 }}
+          volumeMounts:
+            - {name: tls, mountPath: /run/aster/tls, readOnly: true}
+            {{- if $tls.caBundle.configMap }}
+            - {name: ca, mountPath: /run/aster/ca, readOnly: true}
+            {{- end }}
+      volumes:
+        # The process reads renewed files again, so subPath must not be used.
+        - name: tls
+          secret: {secretName: {{ $name }}-tls, defaultMode: 0440}
+        {{- with $tls.caBundle.configMap }}
+        - name: ca
+          configMap: {name: {{ . }}}
+        {{- end }}
+{{- if $root.Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels: {{- include "aster.labels" $labels | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "aster.selector" $labels | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{port: http}]
+      {{- with $root.Values.networkPolicy.from }}
+      from: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
+{{- end }}
