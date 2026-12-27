@@ -147,7 +147,7 @@ func Load(role Role, getenv func(string) string) (Config, error) {
 }
 
 // ParsePlainHTTP validates ONES_PLAIN_HTTP against the parsed listener host.
-func ParsePlainHTTP(value, host string) (bool, error) {
+func ParsePlainHTTP(value, host, addrKey string) (bool, error) {
 	switch value {
 	case "":
 		return false, nil
@@ -155,7 +155,7 @@ func ParsePlainHTTP(value, host string) (bool, error) {
 		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 			return false, &ValidationError{
 				Role:   "gateway",
-				Issues: []Issue{{EnvVar: "ONES_PLAIN_HTTP", Message: "ONES_PLAIN_HTTP=1 requires a loopback IP in ONES_HTTP_ADDR"}},
+				Issues: []Issue{{EnvVar: "ONES_PLAIN_HTTP", Message: "ONES_PLAIN_HTTP=1 requires a loopback IP in " + addrKey}},
 			}
 		}
 		return true, nil
@@ -169,17 +169,14 @@ func ParsePlainHTTP(value, host string) (bool, error) {
 
 func loadHTTPConfig(cfg *Config, getenv func(string) string, addIssue func(string, string)) {
 	addrKey, addr := cfg.Role.listener(getenv)
-	if addr == "" {
-		addr = "127.0.0.1:8080"
-	}
 	host, _, splitErr := net.SplitHostPort(addr)
 	if splitErr != nil {
 		addIssue(addrKey, "invalid "+addrKey)
 	} else {
 		cfg.HTTP.Addr = addr
-		plainHTTP, err := ParsePlainHTTP(getenv("ONES_PLAIN_HTTP"), host)
+		plainHTTP, err := ParsePlainHTTP(getenv("ONES_PLAIN_HTTP"), host, addrKey)
 		if err != nil {
-			addIssue("ONES_PLAIN_HTTP", strings.ReplaceAll(err.Error(), "ONES_HTTP_ADDR", addrKey))
+			addIssue("ONES_PLAIN_HTTP", err.Error())
 		} else {
 			cfg.HTTP.PlainHTTP = plainHTTP
 		}

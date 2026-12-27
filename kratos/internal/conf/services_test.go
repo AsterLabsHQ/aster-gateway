@@ -11,7 +11,7 @@ func TestHTTPProcessConfiguration(t *testing.T) {
 	env := map[string]string{
 		"ONES_WORKFLOW_JOBS": "inline", "ONES_WORKER_ATTEMPT_TIMEOUT": "invalid",
 		"ONES_IDENTITY_URL": "https://identity.test:9443/", "ONES_PROJECT_ADDR": "127.0.0.1:9382",
-		"ONES_HTTP_ADDR": "127.0.0.1:9080", "ONES_OPENAPI_GATEWAY_ADDR": "127.0.0.1:9081",
+		"ONES_BUSINESS_GATEWAY_ADDR": "127.0.0.1:9080", "ONES_OPENAPI_GATEWAY_ADDR": "127.0.0.1:9081",
 		"ONES_AUTH_TRUSTED_PROXY_CIDRS": "127.0.0.1/32", "ONES_GATEWAY_TIMEOUT": "3s",
 	}
 	for _, role := range []Role{RoleBusinessGateway, RoleOpenAPIGateway} {
@@ -21,7 +21,7 @@ func TestHTTPProcessConfiguration(t *testing.T) {
 			len(cfg.HTTP.TrustedAuthProxyCIDRs) != 0 || cfg.HTTP.Timeout != 3*time.Second {
 			t.Fatalf("%s: unexpected gateway configuration: %v", role, err)
 		}
-		if role == RoleBusinessGateway && cfg.HTTP.Addr != env["ONES_HTTP_ADDR"] ||
+		if role == RoleBusinessGateway && cfg.HTTP.Addr != env["ONES_BUSINESS_GATEWAY_ADDR"] ||
 			role == RoleOpenAPIGateway && cfg.HTTP.Addr != env["ONES_OPENAPI_GATEWAY_ADDR"] {
 			t.Errorf("wrong %s listener: %s", role, cfg.HTTP.Addr)
 		}
