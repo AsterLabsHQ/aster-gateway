@@ -21,7 +21,7 @@ func TestGatewayDependencies(t *testing.T) {
 			switch local {
 			case "cmd/business-gateway", "cmd/openapi-gateway", "cmd/internal/process",
 				"internal/infra/discovery", "internal/conf", "internal/server/gateway", "internal/server/httpbase",
-				"internal/service/httperr", "pkg/telemetry":
+				"internal/server/lifecycle", "internal/service/httperr", "pkg/telemetry", "pkg/tlsidentity":
 			default:
 				t.Errorf("unexpected gateway dependency %s", local)
 			}

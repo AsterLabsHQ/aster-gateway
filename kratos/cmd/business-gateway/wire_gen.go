@@ -23,13 +23,22 @@ func wireApp(runtime *process.Runtime) (*kratos.App, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	server, cleanup2, err := gateway.NewHTTPServer(config, logger, routes, discoveryDiscovery)
+	provider := runtime.Telemetry
+	transports, cleanup2, err := gateway.NewTransports(config, logger, provider)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	app := gateway.NewApp(config, server)
+	server, cleanup3, err := gateway.NewHTTPServer(config, logger, routes, discoveryDiscovery, transports)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	state := runtime.Lifecycle
+	app := gateway.NewApp(config, server, state, transports)
 	return app, func() {
+		cleanup3()
 		cleanup2()
 		cleanup()
 	}, nil
