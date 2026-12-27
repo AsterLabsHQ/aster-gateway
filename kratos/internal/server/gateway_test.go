@@ -107,7 +107,7 @@ func TestGatewayContractIsolation(t *testing.T) {
 				t.Errorf("%s %s %s: got %d %s, expected %s", role, method, path, rec.Code, rec.Header().Get("X-Owner"), owner)
 			}
 		}
-		if (role == conf.RoleBusinessGateway && count != 530) || (role == conf.RoleOpenAPIGateway && count != 112) {
+		if (role == conf.RoleBusinessGateway && count != 532) || (role == conf.RoleOpenAPIGateway && count != 112) {
 			t.Fatalf("unexpected count %d", count)
 		}
 		t.Logf("%s: %d operations including health", role, count)
